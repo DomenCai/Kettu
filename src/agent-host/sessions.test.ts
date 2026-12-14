@@ -7356,6 +7356,86 @@ describe('started-session permission ceiling and applyStartedMode ordering', () 
     expect((await sessions.toolMode(paired.id))?.id).toBe('read-only')
   })
 
+  it('preserves a role restriction if shutdown interrupts session creation', async () => {
+    const fake = modeAgent({
+      agentId: 'codex',
+      name: 'Codex',
+      choices: ['read-only', 'workspace-write'],
+      initialMode: () => {
+        sessions.shutdown()
+        return 'workspace-write'
+      },
+    })
+    const { sessions } = manager(
+      {},
+      {
+        agents: fake.agents,
+        roles: {
+          resolve: async (ref) => ({
+            ref,
+            title: ref,
+            instructions: 'Review changes.',
+            needs: { skills: [], mcp: [] },
+            suggests: { mode: 'read-only' },
+          }),
+        },
+      },
+    )
+    await sessions.load()
+    const review = await sessions.create({
+      agentId: 'codex',
+      projectPath: '/repo',
+      role: 'reviewer',
+      prompt: [{ type: 'text', text: 'Review changes' }],
+    })
+    expect(fake.prompted).toEqual([])
+    expect((await sessions.toolMode(review.id))?.id).toBe('read-only')
+  })
+
+  it('keeps a workflow role within both the task policy and the role mode', async () => {
+    const fake = modeAgent({
+      agentId: 'codex',
+      name: 'Codex',
+      choices: ['read-only', 'workspace-write', 'agent', 'agent-full-access'],
+      initialMode: () => 'workspace-write',
+    })
+    const { sessions } = manager(
+      {},
+      {
+        agents: fake.agents,
+        roles: {
+          resolve: async (ref) => ({
+            ref,
+            title: ref,
+            instructions: 'Follow the task.',
+            needs: { skills: [], mcp: [] },
+            suggests: { mode: ref },
+          }),
+        },
+      },
+    )
+    await sessions.load()
+    const step = (role: string, level: 'full-access' | 'ask') =>
+      sessions.createStep({
+        agentId: 'codex',
+        projectPath: '/repo',
+        role,
+        worktree: null,
+        prepare: false,
+        options: {},
+        permission: { source: 'explicit', level },
+        prompt: 'Review the changes',
+        title: 'Review',
+        task: { taskId: 'review', stepId: role, roundId: 'r1' },
+      })
+    const review = await step('read-only', 'full-access')
+    expect((await sessions.toolMode(review.id))?.id).toBe('read-only')
+    expect(sessions.starterRank(review.id)).toBe(1)
+    const limited = await step('full-access', 'ask')
+    expect((await sessions.toolMode(limited.id))?.id).toBe('read-only')
+    await expect(step('unknown', 'full-access')).rejects.toMatchObject({ code: 'invalid_params' })
+  })
+
   it('does not send a role prompt if the agent refuses native read-only mode', async () => {
     const fake = modeAgent({
       agentId: 'codex',

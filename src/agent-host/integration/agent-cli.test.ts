@@ -59,6 +59,27 @@ it('separates CLI ownership from the desktop and rejects caller-supplied identit
   await expect(call('ls', { host: 'other' })).rejects.toThrow(/Unexpected/)
 })
 
+it('refuses to archive a CLI session containing a desktop-owned sub-session', async () => {
+  const window = host.connect()
+  const parent = await run('Start a project')
+  const id = String(parent.id)
+  const child = await window.request('sessions.create', {
+    agentId: 'fake-agent',
+    projectPath: host.project,
+    parentId: id,
+  })
+  await window.open(child.id)
+  await window.untilStatus(child.id, 'ready')
+  await expect(call('archive', { id })).rejects.toThrow(/sub-session/)
+  expect(await call('inspect', { id })).toMatchObject({ archived: false })
+  expect(await call('inspect', { id: child.id })).toMatchObject({
+    parent_id: id,
+    archived: false,
+    started_by_you: false,
+    status: 'ready',
+  })
+}, 15000)
+
 it('waits for the requested submission and keeps prior replies separate', async () => {
   const window = host.connect()
   const first = await run('Hello')

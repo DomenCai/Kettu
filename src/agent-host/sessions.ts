@@ -176,7 +176,7 @@ import type {
 } from '@shared/host-control'
 import type { Platform } from '@shared/platform'
 import { isPluginStarter, pluginStarter, type PluginHookEvent } from '@shared/plugins'
-import { isExternalStarter } from '@shared/external-mcp'
+import { AGENT_CLI_STARTER, isExternalStarter } from '@shared/external-mcp'
 import type { PluginMentionRef } from '@shared/plugin-refs'
 import type { PortDevice } from '@shared/remote/device'
 import {
@@ -16957,6 +16957,12 @@ export class SessionManager {
     agents.assertEnabled(params.agentId)
     const projectPath = await projects.resolveDirectory(params.projectPath)
     const role = params.role === undefined ? null : await this.resolveRole(params.role)
+    const harness = harnessOf(params.agentId)
+    const roleMode = role?.suggests.mode
+    const requested = roleMode && isRanked(harness) ? normalizeStartMode(harness, roleMode) : null
+    if (roleMode !== undefined && !requested) {
+      throw invalidParams(`Workflow role cannot use mode ${roleMode} with ${params.agentId}.`)
+    }
     const roleTools = role ? this.deps.commands?.extra(params.agentId, role.needs) : undefined
     const now = this.now()
     const worktree = params.worktree ? cloneWorktreeRecord(params.worktree) : undefined
@@ -16989,9 +16995,9 @@ export class SessionManager {
     if (kept) record.commandTools = kept
     if (role) record.role = sessionRole(role)
     const live = this.makeLive(record, false, 'starting')
+    if (requested) live.roleStartMode = requested
     live.unread = false
     live.used = true
-    const harness = harnessOf(params.agentId)
     const allowFullAccess = this.allowsAgentFullAccess(params.agentId)
     const givenPermission = params.permission ?? null
     const givenResolved = givenPermission
@@ -17033,7 +17039,11 @@ export class SessionManager {
         } else {
           live.startedMode = { starter: null, wanted: null, scope: 'cross-scope', ceiling: null }
         }
-        if (harness === 'pi' && resolved.fullAccess) {
+        if (
+          harness === 'pi' &&
+          resolved.fullAccess &&
+          (!requested || isFullAccessMode(requested))
+        ) {
           live.sessionAlwaysAllow = true
           live.record.sessionAlwaysAllow = true
         }
@@ -18149,6 +18159,7 @@ export class SessionManager {
       attach.providerLaunch?.bridgeLease?.release()
       // The quit ran while `session/new` was pending: the message waits in its queue and the
       // session goes into the index and the thread store as the quit closes them.
+      this.holdRoleStartMode(live, setup.config)
       live.record.acpSessionId = setup.sessionId
       this.noteSystemPrompt(live.record, attach, setup.sessionId, runtime)
       this.update(live, {
@@ -18986,6 +18997,14 @@ export class SessionManager {
       throw invalidParams(`${agentId} does not offer the role's permission mode ${selected}.`)
     }
     live.startValues[mode.id] = selected
+    if (live.record.origin === 'task') {
+      // The workflow approval handler consults the persisted policy before the live mode.
+      const policy = explicitTaskPermission({ agentId, mode: selected })
+      if (policy) {
+        live.taskPermission = policy
+        live.record.permissionPolicy = { ...policy }
+      }
+    }
     live.skipRememberKeys = new Set([...(live.skipRememberKeys ?? []), mode.id])
     return selected
   }
@@ -34646,7 +34665,7 @@ export class SessionManager {
    * Without them, its subagents still go with it, and the sub-sessions in the list move up to its
    * parent (or top level) to stay there until it is restored.
    */
-  async archive(sessionId: string, subSessions = true): Promise<void> {
+  async archive(sessionId: string, subSessions = true, byAgent?: string): Promise<void> {
     const record = this.recordOf(sessionId)
     if (record.origin === 'subagent') {
       throw new HostError('restricted', t('session.subagent.archivedWithParent'))
@@ -34658,6 +34677,18 @@ export class SessionManager {
       left.flatMap((child) => [child.id, ...this.descendants(child.id).map((item) => item.id)]),
     )
     const all = [...this.descendants(sessionId).filter((item) => !staying.has(item.id)), record]
+    if (byAgent !== undefined) {
+      if (
+        record.startedBy === AGENT_CLI_STARTER &&
+        all.some((item) => item.origin !== 'subagent' && item.startedBy !== AGENT_CLI_STARTER)
+      ) {
+        throw new HostError(
+          'restricted',
+          'This session has a non-CLI sub-session. Archive the parent in Kettu.',
+        )
+      }
+      this.archiveNotice(sessionId, byAgent)
+    }
     this.deps.agentInbox?.resolveOpenForSessions?.(
       all.map((item) => item.id),
       { label: 'Archived', outcome: 'Session archived' },
@@ -35369,8 +35400,7 @@ export class SessionManager {
       const stored = await this.readHead(record).catch(() => null)
       if (stored) await this.revive(sessionId)
     }
-    this.archiveNotice(sessionId, byAgent)
-    await this.archive(sessionId)
+    await this.archive(sessionId, true, byAgent)
   }
 
   /** Tool/remote-initiated archive enforcing auto-archive settings. */
