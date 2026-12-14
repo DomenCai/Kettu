@@ -257,7 +257,7 @@ describe('main host-bridge', () => {
     if (!offline.ok) expect(offline.code).toBe('offline')
   })
 
-  it.each([{ roleModeLimit: 1 }, { roleModeOverride: true }] as const)(
+  it.each([{}, { roleModeLimit: 1 }, { roleModeOverride: true }] as const)(
     'does not retry a refused paired role start without its origin (%j)',
     async (roleMode) => {
       const callHost = vi.fn(async () => {

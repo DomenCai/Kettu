@@ -16703,6 +16703,9 @@ export class SessionManager {
     if (role) record.role = sessionRole(role)
     const options = resolvedProvider.options
     await agents.syncExternalConfig?.(params.agentId, projectPath)
+    if (params.parentId && this.isArchived(this.recordOf(params.parentId))) {
+      throw new HostError('restricted', 'Restore the parent session before starting a sub-session.')
+    }
     const live = this.makeLive(record, false, 'starting')
     if (roleMode !== undefined) live.roleStartMode = roleMode
     if (params.roleModeLimit !== undefined) live.roleModeLimit = params.roleModeLimit
@@ -19013,7 +19016,7 @@ export class SessionManager {
       throw invalidParams(`${agentId} does not offer the role's permission mode ${selected}.`)
     }
     live.startValues[mode.id] = selected
-    if (live.record.origin === 'task') {
+    if (live.record.origin === 'task' || (live.record.remoteStartedBy && live.taskPermission)) {
       // The workflow approval handler consults the persisted policy before the live mode.
       const policy = explicitTaskPermission({ agentId, mode: selected })
       if (policy) {
@@ -20419,6 +20422,11 @@ export class SessionManager {
       }
       this.clearReturnedForRetry(sessionId, failed.prompt.content)
       // The same prompt again, under its own entry; the turn attaches the session if it has to.
+      if (failed.prompt.cliOutcome?.reason === 'failed') {
+        this.emit(live, [
+          { op: 'entry.update', id: failed.prompt.id, changes: { cliOutcome: undefined } },
+        ])
+      }
       this.startTurn(
         live,
         failed.prompt.content,
@@ -34721,18 +34729,19 @@ export class SessionManager {
       left.flatMap((child) => [child.id, ...this.descendants(child.id).map((item) => item.id)]),
     )
     const all = [...this.descendants(sessionId).filter((item) => !staying.has(item.id)), record]
-    if (byAgent !== undefined) {
+    const cliArchive = byAgent !== undefined && record.startedBy === AGENT_CLI_STARTER
+    const checkOwnership = (items: SessionRecord[]) => {
       if (
-        record.startedBy === AGENT_CLI_STARTER &&
-        all.some((item) => item.origin !== 'subagent' && item.startedBy !== AGENT_CLI_STARTER)
+        items.some((item) => item.origin !== 'subagent' && item.startedBy !== AGENT_CLI_STARTER)
       ) {
         throw new HostError(
           'restricted',
           'This session has a non-CLI sub-session. Archive the parent in Kettu.',
         )
       }
-      this.archiveNotice(sessionId, byAgent)
     }
+    if (cliArchive) checkOwnership(all)
+    if (byAgent !== undefined) this.archiveNotice(sessionId, byAgent)
     this.deps.agentInbox?.resolveOpenForSessions?.(
       all.map((item) => item.id),
       { label: 'Archived', outcome: 'Session archived' },
@@ -34741,6 +34750,8 @@ export class SessionManager {
       await this.withdrawSessionDecisions(item.id)
     }
     await this.closeAll(all, true)
+    // A window may have added a sub-session while the agent was closing.
+    if (cliArchive) checkOwnership(this.descendants(sessionId))
     let clearedAnyInterrupted = false
     const clearedPrefixIds: string[] = []
     for (const item of all) {

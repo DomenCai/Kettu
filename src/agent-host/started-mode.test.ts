@@ -9,6 +9,7 @@ import {
   modeRank,
   normalizeModeAlias,
   resolveStartedScope,
+  roleStartMode,
   startableModes,
   startedCeiling,
   startedMode,
@@ -37,6 +38,10 @@ function started(
 }
 
 describe('the mode of a started session', () => {
+  it('keeps a native plan mode when a role suggests asking before edits', () => {
+    expect(roleStartMode('pi', 'default', 'plan', true)).toBe('plan')
+  })
+
   it('follows a Claude Code starter down for a Codex session in Auto review', () => {
     const codex = { harness: 'codex', mode: 'agent' } as const
     expect(started({ harness: 'claude-code', mode: 'auto' }, codex)).toBe('agent')

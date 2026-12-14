@@ -103,6 +103,17 @@ it('surfaces a pending approval without answering it', async () => {
   expect(await call('stop', { id: pending.id })).toMatchObject({ id: pending.id })
 }, 15000)
 
+it('updates the original CLI outcome when the owner retries a failed prompt', async () => {
+  const window = host.connect()
+  const { id, turn, status } = await run('/out-of-credit')
+  expect(status).toBe('failed')
+  await window.request('sessions.retry', { sessionId: String(id) })
+  expect(await call('wait', { id, turn, timeout: 5 })).toMatchObject({
+    status: 'completed',
+    last_reply: expect.stringContaining('Topped up'),
+  })
+}, 15000)
+
 it('keeps queued prompts separate and leaves timed out work running', async () => {
   const { id, turn } = await call('run', {
     agent: 'fake-agent',

@@ -45,6 +45,7 @@ import { Projects } from './projects'
 import { ScratchFolders } from './scratch'
 import { HostError } from './errors'
 import { SessionTools, type SessionToolsDeps } from './session-tools'
+import { AgentCli } from './agent-cli'
 import { SYNTHETIC_MODE_ID } from './session-updates'
 import {
   carriedBoundaryIndex,
@@ -7236,6 +7237,7 @@ describe('started-session permission ceiling and applyStartedMode ordering', () 
         configs.set(sessionId, config)
         return { sessionId, config }
       }),
+      setMode: vi.fn(async (_id: string, _mode: string) => {}),
       setConfigOption: vi.fn(
         async (sessionId: string, optionId: string, value: string | boolean) => {
           setCalls.push({ sessionId, optionId, value })
@@ -7537,6 +7539,21 @@ describe('started-session permission ceiling and applyStartedMode ordering', () 
       options: { mode: 'plan' },
     })
     expect((await sessions.toolMode(desktop.id))?.id).toBe('plan')
+    fake.connection.newSession.mockImplementationOnce(async () => {
+      const config = [{ ...modeOption('build', ['build', 'plan']), id: '__mode' }]
+      fake.configs.set('legacy', config)
+      return { sessionId: 'legacy', config }
+    })
+    const legacy = await sessions.create({
+      agentId: 'opencode',
+      projectPath: '/repo',
+      role: 'reviewer',
+      options: { mode: 'plan' },
+      remoteStartedBy: { hostId: 'other', sessionId: 'origin' },
+      roleModeOverride: true,
+    })
+    expect((await sessions.toolMode(legacy.id))?.id).toBe('plan')
+    expect(fake.connection.setMode).toHaveBeenCalledWith('legacy', 'plan')
   })
 
   it('refreshes config and startValues after applyStartedMode fallback so the first prompt is not falsely held', async () => {
@@ -23306,6 +23323,10 @@ describe('worktree first prompt protection under memory limit: 0 (#4599)', () =>
     expect(prompts).toEqual([])
 
     // setup 完成后立即派发 heldFirst，运行首轮。
+    const cli = new AgentCli(sessions, { call: vi.fn() })
+    expect(
+      await cli.call({ op: 'result', args: { id: created.id } }, new AbortController().signal),
+    ).toMatchObject({ status: 'running' })
     onPrepareState!({ state: 'ready' })
     await vi.waitFor(() => expect(prompts).toEqual(['First prompt waits for setup']))
     expect(sessions.summary(created.id).status).toBe('running')

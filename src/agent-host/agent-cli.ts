@@ -151,7 +151,11 @@ export class AgentCli {
       this.sessions.firstHeld(id) ||
       info.status === 'awaiting_permission' ||
       summary.permissionCount > 0
-    const active = info.status === 'running' || info.status === 'starting'
+    const worktree = summary.worktree
+    const active =
+      info.status === 'running' ||
+      info.status === 'starting' ||
+      (!summary.lastTurn && (worktree?.state === 'setup' || worktree?.state === 'creating'))
     const waiting = () => result(blocked ? 'awaiting_permission' : 'running')
     if (turn && pending.some((item) => item.from?.cliTurn === turn)) {
       const last = summary.lastTurn
@@ -197,7 +201,7 @@ export class AgentCli {
     ) {
       return result('failed', { error: info.error ?? last?.error ?? last?.reason ?? info.status })
     }
-    if (!last) return result('failed', { error: 'No finished turn' })
+    if (!last) return result('failed', { error: worktree?.failure?.message ?? 'No finished turn' })
     return result('completed', { last_reply: await this.sessions.lastReply(id) })
   }
 

@@ -192,6 +192,8 @@ export function roleStartMode(
   baseline: string,
   allowFullAccess: boolean,
 ): string {
+  // Plan can forbid edits outright even when the asking mode has the same rank.
+  if (baseline === PLAN_MODE) return baseline
   const baselineRank = modeRank(harness, baseline) ?? 1
   const wantedRank = modeRank(harness, wanted) ?? 1
   if (wantedRank > baselineRank && (allowFullAccess || baselineRank < FULL_ACCESS_RANK)) {

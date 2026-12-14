@@ -119,7 +119,7 @@ export interface ResolvedStartOption {
  * Resolves a requested start option `(id, asked)` against the session's live `config`:
  * - prefers exact option id;
  * - falls back to Codex cross-speed mapping, then unique category match for logical category keys
- *   `'model'` and `'thought_level'` (so harnesses using ids like `effort`, `reasoning_effort`, or
+ *   `mode`, `model` and `thought_level` (so harnesses using ids like `effort`, `reasoning_effort`, or
  *   `thinking` apply Bot/start picks cleanly);
  * - for `model` options, resolves legacy bare `modelId` values when uniquely matched;
  * - for `thought_level` options, carries down to the nearest offered lower level when needed.
@@ -154,7 +154,7 @@ export function resolveStartOption(
     return { option: speedMapped.option, value: speedMapped.value, mapped: true }
   }
 
-  if (id === 'model' || id === 'thought_level') {
+  if (id === 'mode' || id === 'model' || id === 'thought_level') {
     const matches = config.filter((o) => o.category === id)
     if (matches.length === 1) {
       const option = matches[0]!

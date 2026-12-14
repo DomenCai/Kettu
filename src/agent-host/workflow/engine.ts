@@ -3565,7 +3565,7 @@ export class TaskEngine implements TaskSessionHooks {
           catalog = catalogAns.data as RemoteAgentCatalog
         }
         const stepPermission = this.stepPermissionOf(task, round.stepId)
-        const options = remoteSessionOptions(round.by!, stepPermission, catalog)
+        const options = remoteSessionOptions(round.by!, stepPermission, catalog, step.role)
         const createAns = await this.callRemote(
           {
             kind: 'create_session',

@@ -264,6 +264,14 @@ describe('workflow fast-mode pin validation, resolution and launch options (#521
     })
   })
 
+  it('refuses workflow roles on a host without role permission support', () => {
+    const pick = { agentId: 'codex', model: null, effort: null } as const
+    const legacy = { agents: [], roles: [] }
+    expect(() => remoteSessionOptions(pick, null, legacy, 'reviewer')).toThrow(/role permission/)
+    expect(() => remoteSessionOptions(pick, null, null, 'reviewer')).toThrow(/role permission/)
+    expect(remoteSessionOptions(pick, null, { ...legacy, roleModes: true }, 'reviewer')).toEqual({})
+  })
+
   it('forwards fast-mode on remoteSessionOptions when set and omits when unset', () => {
     expect(
       remoteSessionOptions(

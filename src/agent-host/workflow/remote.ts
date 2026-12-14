@@ -172,7 +172,11 @@ export function remoteSessionOptions(
   pick: StepPick,
   policy: TaskPermissionPolicy | null,
   catalog: RemoteAgentCatalog | null,
+  role?: string,
 ): Record<string, string | boolean> {
+  if (role !== undefined && catalog?.roleModes !== true) {
+    throw new Error('The paired host must support role permission modes to run this workflow step.')
+  }
   const options: Record<string, string | boolean> = {}
   const fallback = fallbackOptionIds(pick.agentId)
   const catalogEntry = catalog?.agents.find((a) => a.id === pick.agentId)
