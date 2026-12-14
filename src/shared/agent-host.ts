@@ -2310,6 +2310,8 @@ export interface HostContract {
       role?: string
       /** Maximum mode rank for a paired host applying a role default. */
       roleModeLimit?: 1 | 2 | 3 | 4
+      /** The source explicitly chose the mode instead of inheriting it. */
+      roleModeOverride?: true
       // Optional explicit session title (used by remote Bot work dispatches).
       title?: string
       // Optional BCP 47 UI language tag of the client sending the first message, used for

@@ -9538,7 +9538,7 @@ export class AgentHost {
           description: role.description,
           ...role.suggests,
         }))
-        return { agents, roles }
+        return { agents, roles, roleModes: true }
       },
       'sessions.toolInspect': ({ sessionId }) => sessions.toolInspectSession(sessionId),
       'sessions.toolHistory': async ({ sessionId }): Promise<{ turns: RemoteHistoryTurn[] }> => {

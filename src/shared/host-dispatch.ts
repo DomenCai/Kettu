@@ -88,6 +88,7 @@ export interface RemoteRoleEntry {
 export interface RemoteAgentCatalog {
   agents: RemoteAgentCatalogEntry[]
   roles: RemoteRoleEntry[]
+  roleModes?: true
 }
 
 /** A mode or option with its display name. */
@@ -183,6 +184,7 @@ export interface HostBridgeCreateSessionParams {
   worktree?: { base: string; branch?: string; repositories?: string[] }
   role?: string
   roleModeLimit?: 1 | 2 | 3 | 4
+  roleModeOverride?: true
   title?: string
   language?: string
   from?: FromSession

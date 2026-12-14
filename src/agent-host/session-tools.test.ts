@@ -1665,88 +1665,111 @@ describe('start_session role', () => {
     expect(start).not.toHaveBeenCalled()
   })
 
-  it("uses the paired host's role catalog and bounds the role mode by the caller", async () => {
-    const startRemoteFromTool = vi.fn(async () => ({
-      summary: {
-        id: 'paired-review',
-        title: 'Review',
-        projectPath: '/paired/repo',
-        status: 'running',
-        agentId: 'claude-code',
-        createdAt: NOW,
-        updatedAt: NOW,
-        parentId: null,
-      },
-      delegationId: 'dispatch-1',
-    })) as unknown as SessionDispatcher['startRemoteFromTool']
-    const target: HostBridgeTarget = {
-      hostId: 'paired',
-      name: 'Paired',
-      platform: 'linux',
-      self: false,
-      online: true,
-      projects: [{ path: '/paired/repo', name: 'repo' }],
-      agents: [],
-      load: null,
-    }
-    const { tools: t } = starting({
-      starterRank: 2,
-      dispatcher: {
-        remoteStartedCandidates: () => [],
-        resolveHost: async () => target,
-        resolveProject: () => ({ path: '/paired/repo', name: 'repo' }),
-        listRemoteAgents: async () => ({
-          roles: [
-            {
-              id: 'reviewer',
-              name: 'Reviewer',
-              description: '',
-              agent: 'claude-code',
-              model: 'Remote model',
-              effort: 'high',
-              mode: 'full-access',
-            },
-          ],
-          agents: [
-            {
-              id: 'claude-code',
-              name: 'Claude',
-              harnessId: 'claude-code',
-              harnessName: 'Claude Code',
-              status: 'ready',
-              offersFullAccess: true,
-              models: [{ id: 'remote/model', name: 'Remote model', efforts: ['high'] }],
-              efforts: null,
-            },
-          ],
-        }),
-        startRemoteFromTool,
-        inspectRemoteSession: async () =>
-          ({
-            mode: { id: 'acceptEdits', name: 'Accept edits' },
-          }) as Awaited<ReturnType<SessionDispatcher['inspectRemoteSession']>>,
-      },
-    })
-    const result = await t.call(caller, 'start_session', {
-      host: 'paired',
-      prompt: 'Review changes',
-      role: 'reviewer',
-    })
-    expect(result.structuredContent).toMatchObject({
-      id: 'paired-review',
-      role: 'Reviewer',
-      requested_mode: 'full-access',
-      mode_lowered: true,
-    })
-    expect(startRemoteFromTool).toHaveBeenCalledWith(
-      expect.objectContaining({
-        agentId: 'claude-code',
+  it.each([true, false] as const)(
+    "checks the paired host's role mode support (%s) before applying the caller's ceiling",
+    async (supportsRoleModes) => {
+      const startRemoteFromTool = vi.fn(async () => ({
+        summary: {
+          id: 'paired-review',
+          title: 'Review',
+          projectPath: '/paired/repo',
+          status: 'running',
+          agentId: 'claude-code',
+          createdAt: NOW,
+          updatedAt: NOW,
+          parentId: null,
+        },
+        delegationId: 'dispatch-1',
+      })) as unknown as SessionDispatcher['startRemoteFromTool']
+      const target: HostBridgeTarget = {
+        hostId: 'paired',
+        name: 'Paired',
+        platform: 'linux',
+        self: false,
+        online: true,
+        projects: [{ path: '/paired/repo', name: 'repo' }],
+        agents: [],
+        load: null,
+      }
+      const { tools: t } = starting({
+        starterRank: 2,
+        dispatcher: {
+          remoteStartedCandidates: () => [],
+          resolveHost: async () => target,
+          resolveProject: () => ({ path: '/paired/repo', name: 'repo' }),
+          listRemoteAgents: async () => ({
+            ...(supportsRoleModes ? { roleModes: true as const } : {}),
+            roles: [
+              {
+                id: 'reviewer',
+                name: 'Reviewer',
+                description: '',
+                agent: 'claude-code',
+                model: 'Remote model',
+                effort: 'high',
+                ...(supportsRoleModes ? { mode: 'full-access' } : {}),
+              },
+            ],
+            agents: [
+              {
+                id: 'claude-code',
+                name: 'Claude',
+                harnessId: 'claude-code',
+                harnessName: 'Claude Code',
+                status: 'ready',
+                offersFullAccess: true,
+                models: [{ id: 'remote/model', name: 'Remote model', efforts: ['high'] }],
+                efforts: null,
+              },
+            ],
+          }),
+          startRemoteFromTool,
+          inspectRemoteSession: async () =>
+            ({
+              mode: { id: 'acceptEdits', name: 'Accept edits' },
+            }) as Awaited<ReturnType<SessionDispatcher['inspectRemoteSession']>>,
+        },
+      })
+      const result = await t.call(caller, 'start_session', {
+        host: 'paired',
+        prompt: 'Review changes',
         role: 'reviewer',
-        roleModeLimit: 2,
-        options: { model: 'remote/model', thought_level: 'high', mode: 'acceptEdits' },
-      }),
-    )
-  })
+      })
+      if (!supportsRoleModes) {
+        expect(result.isError).toBe(true)
+        expect(text(result)).toContain('role permission modes')
+        expect(startRemoteFromTool).not.toHaveBeenCalled()
+        return
+      }
+      expect(result.structuredContent).toMatchObject({
+        id: 'paired-review',
+        role: 'Reviewer',
+        requested_mode: 'full-access',
+        mode_lowered: true,
+      })
+      expect(startRemoteFromTool).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'claude-code',
+          role: 'reviewer',
+          roleModeLimit: 2,
+          options: { model: 'remote/model', thought_level: 'high', mode: 'acceptEdits' },
+        }),
+      )
+      await t.call(caller, 'start_session', {
+        host: 'paired',
+        prompt: 'Review changes with edits allowed',
+        role: 'reviewer',
+        mode: 'acceptEdits',
+      })
+      expect(startRemoteFromTool).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          role: 'reviewer',
+          roleModeOverride: true,
+          options: { model: 'remote/model', thought_level: 'high', mode: 'acceptEdits' },
+        }),
+      )
+    },
+  )
 
   it('refuses a role that does not exist', async () => {
     const { tools: t, start } = starting()

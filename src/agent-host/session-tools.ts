@@ -206,6 +206,8 @@ export interface SessionToolsDeps {
       report: boolean
       /** The role it starts as, by its reference. */
       role?: string
+      /** An unranked harness's validated mode is in options under its native option id. */
+      roleModeOverride?: true
       /** Absolute project path, or null for a scratch folder. */
       projectPath?: string | null
       /** Start in a worktree of its own. */
@@ -3758,6 +3760,9 @@ export class SessionTools {
         ...(agentId === undefined ? {} : { agentId }),
         ...(rawWantedMode !== undefined && wanted !== undefined ? { mode: wanted } : {}),
         ...(role ? { role: role.ref } : {}),
+        ...(role && rawWantedMode !== undefined && resolvedWanted?.kind === 'unranked'
+          ? { roleModeOverride: true as const }
+          : {}),
         ...(targetProjectPath === undefined ? {} : { projectPath: targetProjectPath }),
         ...(effectiveWorktree ? { worktree: true } : {}),
         ...(repositories ? { repositories } : {}),
@@ -4072,6 +4077,11 @@ export class SessionTools {
         `No role ${params.roleRef} on "${remoteHost.name}". Call list_agents with that host to see its roles.`,
       )
     }
+    if (role && catalog.roleModes !== true) {
+      throw notAllowed(
+        `"${remoteHost.name}" does not support role permission modes. Update the paired host before starting a role.`,
+      )
+    }
     const usable = catalog.agents.filter((a) => a.status !== 'not_installed')
     const suggested =
       role?.agent === undefined
@@ -4233,6 +4243,7 @@ export class SessionTools {
         ...(Object.keys(options).length > 0 ? { options } : {}),
         ...(params.roleRef ? { role: params.roleRef } : {}),
         ...(roleModeLimit === undefined ? {} : { roleModeLimit }),
+        ...(role && params.rawWantedMode !== undefined ? { roleModeOverride: true as const } : {}),
         worktree: params.worktree,
         ...(params.repositories ? { repositories: params.repositories } : {}),
         report: params.report,

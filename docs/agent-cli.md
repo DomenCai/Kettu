@@ -89,6 +89,8 @@ Markdown file through the commands-roles domain. Pairing alone does not install 
    permission modes enabled. Mode selection alone cannot isolate every external tool.
    Only Codex and DeepSeek support the strict `read-only` request here. Roles cannot
    select unranked permission modes or be used for Bot work dispatch.
+   When delegating a role from a session, update the paired host to a version that
+   advertises role permission support. The tool refuses the role on older hosts.
 
 ## Verification and rollout
 

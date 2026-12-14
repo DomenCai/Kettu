@@ -437,6 +437,7 @@ export class SessionDispatcher {
     options?: Record<string, string | boolean>
     role?: string
     roleModeLimit?: HostBridgeCreateSessionParams['roleModeLimit']
+    roleModeOverride?: true
     worktree?: boolean
     repositories?: string[]
     report: boolean
@@ -478,6 +479,7 @@ export class SessionDispatcher {
         : {}),
       ...(params.role ? { role: params.role } : {}),
       ...(params.roleModeLimit === undefined ? {} : { roleModeLimit: params.roleModeLimit }),
+      ...(params.roleModeOverride ? { roleModeOverride: true } : {}),
       ...(params.title ? { title: params.title } : {}),
       ...(params.worktree && params.targetProjectPath !== null
         ? {

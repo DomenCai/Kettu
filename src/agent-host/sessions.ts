@@ -16492,6 +16492,7 @@ export class SessionManager {
       /** A role to start as, by its reference. */
       role?: string
       roleModeLimit?: ModeRank
+      roleModeOverride?: true
       /** Permission ceiling enforced on this session (e.g. remote Bot work sessions). */
       scope?: PermissionScope
       /** Optional owner-only permission preset for remote Bot work sessions (`bot.sourceKind === 'main'`). */
@@ -16525,10 +16526,17 @@ export class SessionManager {
     }
     const role = params.role === undefined ? null : await this.resolveRole(params.role)
     const modeId = modeOptionId(params.agentId)
+    const optionMode =
+      params.options?.[modeId ?? 'mode'] ??
+      [...this.modeOptionIdsOf(params.agentId)]
+        .map((id) => params.options?.[id])
+        .find((value) => typeof value === 'string')
     const explicitlyChosenMode =
-      params.startedMode?.wanted ?? (modeId === null ? undefined : params.options?.[modeId])
+      params.startedMode?.wanted ??
+      (params.remoteStartedBy === undefined || params.roleModeOverride ? optionMode : undefined)
     const rawRoleMode =
-      explicitlyChosenMode === undefined || params.roleModeLimit !== undefined
+      (explicitlyChosenMode === undefined && !params.roleModeOverride) ||
+      params.roleModeLimit !== undefined
         ? role?.suggests.mode
         : undefined
     if (params.roleModeLimit !== undefined && rawRoleMode === undefined) {
@@ -16705,7 +16713,11 @@ export class SessionManager {
       typeof explicitlyChosenMode === 'string'
         ? explicitlyChosenMode
         : undefined
-    if (roleMode === 'read-only' || explicitlyChosenMode === 'read-only') {
+    if (
+      roleMode === 'read-only' ||
+      optionMode === 'read-only' ||
+      explicitlyChosenMode === 'read-only'
+    ) {
       live.requiredInitialMode = 'read-only'
     } else if (remoteRoleMode !== undefined) {
       live.requiredInitialMode = remoteRoleMode
@@ -18291,7 +18303,11 @@ export class SessionManager {
     const requiredMode = live.requiredInitialMode ?? roleMode
     if (
       requiredMode !== undefined &&
-      finalConfig.find((option) => option.id === modeOptionId(agentId))?.value !== requiredMode
+      finalConfig.find(
+        (option) =>
+          option.id === modeOptionId(agentId) ||
+          (modeOptionId(agentId) === null && option.category === 'mode'),
+      )?.value !== requiredMode
     ) {
       throw invalidParams(`The agent did not start in the required mode ${requiredMode}.`)
     }
@@ -35760,6 +35776,7 @@ export class SessionManager {
       report: boolean
       /** A role to start as, by its reference. */
       role?: string
+      roleModeOverride?: true
       /** Optional target project path; null creates a no-project scratch session. */
       projectPath?: string | null
       /** Optional target host identity. */
@@ -35820,6 +35837,7 @@ export class SessionManager {
             }
           : {}),
         ...(params.role === undefined ? {} : { role: params.role }),
+        ...(params.roleModeOverride ? { roleModeOverride: true } : {}),
         ...(params.title === undefined ? {} : { title: params.title }),
       })
       return summary.id
@@ -35884,6 +35902,7 @@ export class SessionManager {
           }
         : {}),
       ...(params.role === undefined ? {} : { role: params.role }),
+      ...(params.roleModeOverride ? { roleModeOverride: true } : {}),
       ...(params.title === undefined ? {} : { title: params.title }),
     })
     const live = this.live.get(callerId)

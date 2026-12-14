@@ -3882,6 +3882,17 @@ export function createValidators(platform: Platform): Validators {
       ) {
         throw invalidParams('roleModeLimit requires a paired role start and a rank from 1 to 4.')
       }
+      const roleModeOverride = o.roleModeOverride
+      if (
+        roleModeOverride !== undefined &&
+        (roleModeOverride !== true ||
+          remoteStartedBy === undefined ||
+          role === undefined ||
+          roleModeLimit !== undefined ||
+          typeof options?.mode !== 'string')
+      ) {
+        throw invalidParams('roleModeOverride requires a paired role start with an explicit mode.')
+      }
       const registerProject = optionalFlag(o, 'registerProject')
       // Only for the Bot work a home computer sends: the role file and how to deliver, at most.
       const botContext =
@@ -3897,6 +3908,7 @@ export function createValidators(platform: Platform): Validators {
         ...(preparedId !== undefined ? { preparedId } : {}),
         ...(role !== undefined ? { role } : {}),
         ...(roleModeLimit !== undefined ? { roleModeLimit } : {}),
+        ...(roleModeOverride === true ? { roleModeOverride } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(language !== undefined ? { language } : {}),
         ...(scope !== undefined ? { scope } : {}),

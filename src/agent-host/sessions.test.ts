@@ -7209,7 +7209,7 @@ describe('started-session permission ceiling and applyStartedMode ordering', () 
   })
 
   function modeAgent(opts: {
-    agentId: 'claude-code' | 'codex' | 'deepseek' | 'antigravity'
+    agentId: 'claude-code' | 'codex' | 'deepseek' | 'antigravity' | 'opencode'
     name: string
     choices: readonly string[]
     initialMode: string | ((callIndex: number) => string)
@@ -7469,6 +7469,74 @@ describe('started-session permission ceiling and applyStartedMode ordering', () 
       }),
     ).rejects.toMatchObject({ code: 'invalid_params' })
     expect(fake.prompted).toEqual([])
+  })
+
+  it('treats the mode inherited from a legacy caller as the role baseline', async () => {
+    const fake = modeAgent({
+      agentId: 'codex',
+      name: 'Codex',
+      choices: ['read-only', 'workspace-write', 'agent', 'agent-full-access'],
+      initialMode: 'workspace-write',
+    })
+    const { sessions } = manager(
+      {},
+      {
+        agents: fake.agents,
+        roles: {
+          resolve: async (ref) => ({
+            ref,
+            title: ref,
+            instructions: 'Inspect the project.',
+            needs: { skills: [], mcp: [] },
+            suggests: { mode: 'read-only' },
+          }),
+        },
+      },
+    )
+    await sessions.load()
+    const roleStart: Parameters<SessionManager['create']>[0] = {
+      agentId: 'codex',
+      projectPath: '/repo',
+      remoteStartedBy: { hostId: 'paired', sessionId: 'parent' },
+      role: 'reviewer',
+      options: { mode: 'workspace-write' },
+    }
+    const inherited = await sessions.create(roleStart)
+    expect((await sessions.toolMode(inherited.id))?.id).toBe('read-only')
+    const override = await sessions.create({ ...roleStart, roleModeOverride: true })
+    expect((await sessions.toolMode(override.id))?.id).toBe('workspace-write')
+  })
+
+  it('preserves an explicit native mode when a role default cannot apply to the chosen agent', async () => {
+    const fake = modeAgent({
+      agentId: 'opencode',
+      name: 'OpenCode',
+      choices: ['build', 'plan'],
+      initialMode: 'build',
+    })
+    const { sessions } = manager(
+      {},
+      {
+        agents: fake.agents,
+        roles: {
+          resolve: async (ref) => ({
+            ref,
+            title: ref,
+            instructions: 'Inspect the project.',
+            needs: { skills: [], mcp: [] },
+            suggests: { mode: 'read-only' },
+          }),
+        },
+      },
+    )
+    await sessions.load()
+    const desktop = await sessions.create({
+      agentId: 'opencode',
+      projectPath: '/repo',
+      role: 'reviewer',
+      options: { mode: 'plan' },
+    })
+    expect((await sessions.toolMode(desktop.id))?.id).toBe('plan')
   })
 
   it('refreshes config and startValues after applyStartedMode fallback so the first prompt is not falsely held', async () => {

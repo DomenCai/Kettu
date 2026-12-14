@@ -322,6 +322,7 @@ export async function handleHostBridgeCall(params: {
             isPortError(error) &&
             error.code === 'invalid_params' &&
             call.params.roleModeLimit === undefined &&
+            call.params.roleModeOverride === undefined &&
             call.params.options?.mode !== 'read-only' &&
             (call.params.from !== undefined ||
               call.params.remoteStartedBy !== undefined ||
