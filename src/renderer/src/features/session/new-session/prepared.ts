@@ -68,6 +68,15 @@ const refused = new Map<string, string>()
 let nextSet = 0
 // Incremented whenever the active prepared session identity changes or clears.
 let preparedGen = 0
+// A successful pick leaves the pending store. Keep its provenance for the active draft.
+let pickedMode: { sessionId: string; optionId: string; value: string } | undefined
+
+export function preparedModePick(sessionId: string | undefined, optionId: string) {
+  if (pickedMode && pickedMode.sessionId === sessionId && pickedMode.optionId === optionId) {
+    return pickedMode.value
+  }
+  return undefined
+}
 // Incremented whenever an in-flight prepare is started, replaced, or invalidated.
 let prepareToken = 0
 
@@ -90,6 +99,7 @@ function setPrepared(next: PreparedState | null): void {
   const nextId = next?.summary?.id ?? null
   if (prevId !== nextId) {
     preparedGen += 1
+    pickedMode = undefined
     if (prev && prevId !== null) {
       optionQueues.delete(prevId)
       clearRefused(prev.hostId, prev.agentId)
@@ -443,7 +453,16 @@ function sendOption(
     if (latestSet.get(key) !== seq) return
     try {
       await host('sessions.setConfigOption', { sessionId, optionId, value })
-      if (gen === preparedGen && latestSet.get(key) === seq) refused.delete(key)
+      if (gen === preparedGen && latestSet.get(key) === seq) {
+        refused.delete(key)
+        if (
+          typeof value === 'string' &&
+          (optionId === 'mode' ||
+            summary.prepared?.config.some((o) => o.id === optionId && o.category === 'mode'))
+        ) {
+          pickedMode = { sessionId, optionId, value }
+        }
+      }
     } catch (error: unknown) {
       const message = errorMessage(error)
       console.warn(`Could not set ${optionId} on the prepared session: ${message}`)

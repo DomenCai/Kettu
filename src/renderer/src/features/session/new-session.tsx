@@ -192,6 +192,7 @@ import {
   leaveNewSession,
   noteActivity,
   prepareFor,
+  preparedModePick,
   readFirstOptions,
   refreshOnMenu,
   setOption,
@@ -949,14 +950,13 @@ function DraftComposer({
             })
           : null
       if (role?.suggests.mode && baseOptions) {
-        const modeOptionId = modeOptionIdFor(activeAgentId)
-        for (const option of preparedList ?? entry?.config ?? []) {
-          if (option.category === 'mode' && picks?.[option.id] === undefined) {
-            delete baseOptions[option.id]
-          }
-        }
-        if (modeOptionId !== null && picks?.[modeOptionId] === undefined) {
-          delete baseOptions[modeOptionId]
+        const modeId =
+          modeOptionIdFor(activeAgentId) ??
+          (preparedList ?? entry?.config)?.find((item) => item.category === 'mode')?.id
+        if (modeId) {
+          const chosen = picks?.[modeId] ?? preparedModePick(prepared?.summary?.id, modeId)
+          if (chosen === undefined) delete baseOptions[modeId]
+          else baseOptions[modeId] = chosen
         }
       }
       const providerEffortId = providerArg ? providerEffortOptionId(harnessOf(activeAgentId)) : null
