@@ -772,7 +772,7 @@ export class ArtifactService {
   /** 将当前 HTTP 请求的客户端断连 AbortSignal 关联至对应的 MCP 工具分派。 */
   private readonly requestAbortStorage = new AsyncLocalStorage<AbortSignal>()
   private readonly tools: ArtifactTools
-  private readonly sessionTools: SessionTools
+  readonly sessionTools: SessionTools
   private readonly planTools: PlanTools
   private readonly reportTools: ReportTools
   private readonly suggestTools: SuggestTools | null

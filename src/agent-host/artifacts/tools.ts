@@ -102,7 +102,7 @@ export interface ExternalCallerInfo {
   /** 客户端展示名（如 `claude-code`、`cursor` 或 `External MCP`）。 */
   label: string
   /** 接入传输类型。 */
-  transport: 'bridge' | 'http'
+  transport: 'bridge' | 'http' | 'cli'
 }
 
 /**

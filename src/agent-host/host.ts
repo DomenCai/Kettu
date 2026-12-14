@@ -1,4 +1,6 @@
 import { randomUUID as mcpId } from 'node:crypto'
+import { startAgentCliServer } from '@shared/agent-cli-ipc'
+import { AgentCli } from './agent-cli'
 import { githubReferenceOf } from '@shared/git'
 import type {
   McpCheck,
@@ -828,6 +830,8 @@ export class AgentHost {
   readonly artifacts: ArtifactStore
   /** The `kettu` MCP server, through which the sessions' agents reach the artifacts. */
   readonly artifactService: ArtifactService
+  private agentCli?: AgentCli
+  private stopAgentCli?: () => Promise<void>
   /** Kettu's memory of the user and of each project, which every session is handed. */
   readonly memory: MemoryService
   /** The artifacts' own data, which their pages and the agents read and write. */
@@ -3466,6 +3470,7 @@ export class AgentHost {
           if (older.length > 0) this.hub.send(older, { type: 'session.patches', batch: legacy() })
         },
         summary: (summary, portIds, rev) => {
+          this.agentCli?.changed(summary.id)
           const event: HostEvent =
             rev !== undefined
               ? { type: 'session.summary', summary, rev }
@@ -4523,6 +4528,20 @@ export class AgentHost {
     })
     if (pendingUpdateResume && interruptedIds.length > 0) {
       host.scheduleUpdateAutoResume(interruptedIds, worktreesChecked, agentsDetected)
+    }
+    const cli = new AgentCli(host.sessions, host.artifactService.sessionTools)
+    host.agentCli = cli
+    try {
+      host.stopAgentCli = await startAgentCliServer(
+        options.userDataPath,
+        async (request, signal) => {
+          await agentsDetected
+          signal.throwIfAborted()
+          return cli.call(request, signal)
+        },
+      )
+    } catch (error) {
+      host.diagnostics.log('warn', `Agent CLI unavailable: ${(error as Error).message}`)
     }
     return host
   }
@@ -8624,6 +8643,9 @@ export class AgentHost {
       this.activityTimer = null
     }
     this.stopping ??= (async () => {
+      await this.stopAgentCli?.().catch((error: unknown) => {
+        this.diagnostics.log('warn', `Agent CLI cleanup failed: ${(error as Error).message}`)
+      })
       this.tasks.close()
       this.autofix.beginShutdown()
       await this.routines.shutdown()

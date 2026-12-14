@@ -588,6 +588,8 @@ export interface FromSessionEnded {
 export interface FromSession {
   sessionId: string
   title: string
+  /** Identifies one CLI submission through queuing, delivery and host restarts. */
+  cliTurn?: string
   /** Optional origin host id when sent across paired hosts (null for local host). */
   hostId?: string | null
   /** Optional display name of the origin host for cross-host attribution labels. */

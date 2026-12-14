@@ -6,6 +6,9 @@ export const EXTERNAL_MCP_SERVER_NAME = 'kettu'
 /** 跨连接稳定的归属标识，写入外部 MCP 创建会话的 `startedBy`，用于严格归属校验。 */
 export const EXTERNAL_MCP_STARTER = 'external:mcp'
 
+/** CLI and external MCP clients must never share write ownership. */
+export const AGENT_CLI_STARTER = 'external:cli'
+
 /** 单个外部 MCP 连接的临时资源隔离 ID 前缀（断连后自动清理浏览器标签、设备租约与终端）。 */
 export const EXTERNAL_MCP_CONN_PREFIX = 'external:conn:'
 
@@ -65,7 +68,9 @@ export interface ExternalMcpStatus {
 export function isExternalStarter(value: string | null | undefined): boolean {
   return (
     typeof value === 'string' &&
-    (value === EXTERNAL_MCP_STARTER || value.startsWith(EXTERNAL_MCP_CONN_PREFIX))
+    (value === AGENT_CLI_STARTER ||
+      value === EXTERNAL_MCP_STARTER ||
+      value.startsWith(EXTERNAL_MCP_CONN_PREFIX))
   )
 }
 

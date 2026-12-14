@@ -42,6 +42,11 @@ Packaging on macOS also needs Xcode 26 or later, whose `actool` compiles the app
 
 `pnpm build` also builds the daemon into `out/daemon/`: the `kettu` CLI and the hosts it runs under Node.js, without Electron. Give it a data folder of its own and run it in the foreground, such as `KETTU_DAEMON_DATA=/tmp/kettu-daemon node out/daemon/main.cjs run`; `status` with the same folder asks the running daemon, `direct` shows the port and the addresses devices connect to directly, which `direct port`, `direct add` and `direct remove` change, `terminal` says whether devices may use the terminal, which `terminal on` and `terminal off` change, and `KETTU_FAKE_AGENT=tools/fake-agent/main.ts` adds the Fake agent. `kettu service install` sets up a real system service, so never run it on a contributor's computer.
 
+Run `node out/daemon/main.cjs agent --help` for [local session commands](docs/agent-cli.md).
+They connect to the desktop by default. Set `KETTU_USER_DATA` to the development app's data
+folder, or use `agent roles --daemon` with the same `KETTU_DAEMON_DATA` as a running daemon.
+No external MCP configuration is required.
+
 It builds the web client into `out/web/` as well, which the app and the daemon serve on the direct port while remote access is on: a browser pairs from the link in Settings › Remote access › Add device › Browser or from `kettu pair`. `pnpm dev:web` serves it with hot reload; `KETTU_WEB_HOST=http://localhost:<direct port> pnpm dev:web` passes its channel on to a running host.
 
 The hosted web client is the same page built with `--mode hosted`: it signs in to a Kettu account as the OAuth client `kettu-web` and reaches its hosts through the Kettu relay, from any network. `pnpm build:web:hosted` builds it into `out/web-hosted/`, which a release ships as `kettu-web.tar.gz` with `kettu-web-sha256sums.txt`, and `pnpm dev:web:hosted` serves it with hot reload. `KETTU_ACCOUNT_URL` and `KETTU_RELAY_URL`, set when it is built or served, point it at local copies of the account service and the relay, which need its origin as the web client's; a host signed in to the same account with `KETTU_RELAY_URL` set the same way pairs with it from Add device.

@@ -35084,6 +35084,33 @@ export class SessionManager {
     return { id: option.value, name: name ?? option.value }
   }
 
+  /** Find exactly one CLI submission, even when the owner has since sent another prompt. */
+  async cliTurn(sessionId: string, turn: string) {
+    const live = this.live.get(sessionId)
+    if (live) this.flushPatches(live)
+    const matches = (entry: ThreadEntry) => entry.kind === 'user' && entry.from?.cliTurn === turn
+    let entries = live ? threadEntries(live.thread) : []
+    let start = entries.findLastIndex(matches)
+    if (start < 0 && (!live || this.leftOut(live) > 0)) {
+      if (live) await this.flushed(live)
+      entries = (await this.storedHistory(this.recordOf(sessionId))) ?? []
+      start = entries.findLastIndex(matches)
+    }
+    if (start < 0) return null
+    let end = start + 1
+    while (end < entries.length) {
+      const entry = entries[end]!
+      if (entry.kind === 'user' && !entry.steered) break
+      end++
+    }
+    const slice = entries.slice(start, end)
+    return {
+      latest: end === entries.length,
+      reason: slice.findLast((item) => item.kind === 'turn_end')?.stopReason,
+      reply: latestTurnReply(slice),
+    }
+  }
+
   /** The latest agent reply of a session's latest turn, from memory or the stored thread. */
   async lastReply(sessionId: string): Promise<string | null> {
     const live = this.live.get(sessionId)
@@ -35580,6 +35607,7 @@ export class SessionManager {
       repositories?: string[]
       /** 外部 MCP 发起时的来源展示名（写入会话 `from.title`）。 */
       externalTitle?: string
+      cliTurn?: string
     },
   ): Promise<string> {
     if (isExternalStarter(callerId)) {
@@ -35602,6 +35630,7 @@ export class SessionManager {
       const from: FromSession = {
         sessionId: callerId,
         title: params.externalTitle ?? 'External MCP',
+        ...(params.cliTurn ? { cliTurn: params.cliTurn } : {}),
         report: false,
       }
       const options = {
@@ -36350,8 +36379,8 @@ export class SessionManager {
     if (this.drainInterSessionSync(live)) return
     if (!this.canSteerInterSession(live)) return
     const batch = this.takeInterSessionBatch(live)
-    // A Bot's message never joins the user's turn; it waits for a turn of its own.
-    if (batch.length === 0 || batch[0]!.from?.bot) return
+    // CLI requests need a turn of their own so their replies can be retrieved independently.
+    if (batch.length === 0 || batch[0]!.from?.bot || batch[0]!.from?.cliTurn) return
     live.deliveringInterSession = true
     let outcome: 'injected' | 'promptRequired' = 'promptRequired'
     try {
@@ -36455,7 +36484,7 @@ export class SessionManager {
       return { delivered: 'queued' }
     }
     // Working session: try direct steering on the independent inter-session channel first.
-    if (this.canSteerInterSession(live)) {
+    if (!effectiveFrom?.cliTurn && this.canSteerInterSession(live)) {
       this.enqueueInterSession(live, item, now)
       live.deliveringInterSession = true
       let outcome: 'injected' | 'promptRequired'

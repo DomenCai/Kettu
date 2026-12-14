@@ -212,6 +212,7 @@ export interface SessionToolsDeps {
       repositories?: string[]
       /** 外部 MCP 发起时的来源展示名。 */
       externalTitle?: string
+      cliTurn?: string
     },
   ): Promise<string>
   /**
@@ -3747,6 +3748,7 @@ export class SessionTools {
         ...(effectiveWorktree ? { worktree: true } : {}),
         ...(repositories ? { repositories } : {}),
         ...(caller.external ? { externalTitle: caller.external.label } : {}),
+        ...(caller.external?.transport === 'cli' ? { cliTurn: caller.sessionId } : {}),
         options,
         report: reported,
       })
@@ -4622,6 +4624,7 @@ export class SessionTools {
         {
           sessionId: ownerId,
           title: caller.external ? caller.external.label : this.deps.name(caller.sessionId),
+          ...(caller.external?.transport === 'cli' ? { cliTurn: caller.sessionId } : {}),
           ...(localReportFlag ? {} : { report: false }),
         },
         urgent,
