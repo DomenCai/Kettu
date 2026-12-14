@@ -948,6 +948,17 @@ function DraftComposer({
               prepared: preparedList,
             })
           : null
+      if (role?.suggests.mode && baseOptions) {
+        const modeOptionId = modeOptionIdFor(activeAgentId)
+        for (const option of preparedList ?? entry?.config ?? []) {
+          if (option.category === 'mode' && picks?.[option.id] === undefined) {
+            delete baseOptions[option.id]
+          }
+        }
+        if (modeOptionId !== null && picks?.[modeOptionId] === undefined) {
+          delete baseOptions[modeOptionId]
+        }
+      }
       const providerEffortId = providerArg ? providerEffortOptionId(harnessOf(activeAgentId)) : null
       const providerEffortPick = providerEffortId ? picks?.[providerEffortId] : undefined
       const options =

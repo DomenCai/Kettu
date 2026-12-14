@@ -81,6 +81,7 @@ export interface RemoteRoleEntry {
   agent?: string
   model?: string
   effort?: string
+  mode?: string
 }
 
 /** A remote host's agents and roles, from `sessions.toolCatalog`. */
@@ -181,6 +182,7 @@ export interface HostBridgeCreateSessionParams {
   prompt?: UserContent[]
   worktree?: { base: string; branch?: string; repositories?: string[] }
   role?: string
+  roleModeLimit?: 1 | 2 | 3 | 4
   title?: string
   language?: string
   from?: FromSession

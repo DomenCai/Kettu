@@ -624,7 +624,9 @@ import {
   modeLabel,
   modeRank,
   normalizeModeAlias,
+  normalizeStartMode,
   resolveStartedScope,
+  roleStartMode,
   startableModes,
   startedCeiling,
   startedMode,
@@ -1832,6 +1834,11 @@ interface Live {
   startValues: Record<string, string | boolean>
   /** Categories explicitly configured by a Bot so external folder default changes never strip them. */
   explicitStartCategories?: Set<ConfigOption['category']>
+  /** A validated role default, applied to the live startup baseline without increasing it. */
+  roleStartMode?: string
+  roleModeLimit?: ModeRank
+  /** This mode must take effect before the first prompt goes out. */
+  requiredInitialMode?: string
   /** Option ids in `startValues` that came from defaults/inheritance and must not be remembered. */
   skipRememberKeys?: Set<string>
   /** Mode option ids populated solely from remembered state, dropped silently if unoffered. */
@@ -16484,6 +16491,7 @@ export class SessionManager {
       existingWorktree?: WorktreeRecord
       /** A role to start as, by its reference. */
       role?: string
+      roleModeLimit?: ModeRank
       /** Permission ceiling enforced on this session (e.g. remote Bot work sessions). */
       scope?: PermissionScope
       /** Optional owner-only permission preset for remote Bot work sessions (`bot.sourceKind === 'main'`). */
@@ -16516,6 +16524,29 @@ export class SessionManager {
       commandRun = found.run
     }
     const role = params.role === undefined ? null : await this.resolveRole(params.role)
+    const modeId = modeOptionId(params.agentId)
+    const explicitlyChosenMode =
+      params.startedMode?.wanted ?? (modeId === null ? undefined : params.options?.[modeId])
+    const rawRoleMode =
+      explicitlyChosenMode === undefined || params.roleModeLimit !== undefined
+        ? role?.suggests.mode
+        : undefined
+    if (params.roleModeLimit !== undefined && rawRoleMode === undefined) {
+      throw invalidParams('The role no longer has the permission mode requested by the dispatch.')
+    }
+    let roleMode: string | undefined
+    if (rawRoleMode !== undefined) {
+      const harness = harnessOf(params.agentId)
+      const normalized = this.isRankedTarget(harness)
+        ? normalizeStartMode(harness, rawRoleMode)
+        : null
+      if (normalized === null) {
+        throw invalidParams(
+          `Role "${role!.title}" cannot use mode ${rawRoleMode} with ${params.agentId}.`,
+        )
+      }
+      roleMode = normalized
+    }
     const roleTools = role ? this.deps.commands?.extra(params.agentId, role.needs) : undefined
     // A prepared session's agent already works in its folder (the project's or its parent's
     // worktree), so a new worktree starts anew, and it is attached already, so a command that
@@ -16665,6 +16696,20 @@ export class SessionManager {
     const options = resolvedProvider.options
     await agents.syncExternalConfig?.(params.agentId, projectPath)
     const live = this.makeLive(record, false, 'starting')
+    if (roleMode !== undefined) live.roleStartMode = roleMode
+    if (params.roleModeLimit !== undefined) live.roleModeLimit = params.roleModeLimit
+    const remoteRoleMode =
+      params.remoteStartedBy !== undefined &&
+      params.roleModeLimit === undefined &&
+      role?.suggests.mode !== undefined &&
+      typeof explicitlyChosenMode === 'string'
+        ? explicitlyChosenMode
+        : undefined
+    if (roleMode === 'read-only' || explicitlyChosenMode === 'read-only') {
+      live.requiredInitialMode = 'read-only'
+    } else if (remoteRoleMode !== undefined) {
+      live.requiredInitialMode = remoteRoleMode
+    }
     live.unread = false
     live.used = true
     if (params.language !== undefined) live.titleLanguage = params.language
@@ -16846,6 +16891,7 @@ export class SessionManager {
             skipRemember.add(id)
           }
         }
+        if (remoteRoleMode !== undefined && modeId !== null) skipRemember.add(modeId)
         if (rememberedModes.size > 0) live.rememberedModeKeys = rememberedModes
         if (inheritedModes.size > 0) live.inheritedModeKeys = inheritedModes
         if (skipRemember.size > 0) live.skipRememberKeys = skipRemember
@@ -18181,6 +18227,7 @@ export class SessionManager {
         }
       }
     }
+    const roleMode = this.holdRoleStartMode(live, own)
     this.update(live, {
       acpSessionId: setup.sessionId,
       config: setup.config,
@@ -18206,6 +18253,9 @@ export class SessionManager {
       return
     }
     if (runtime.connection.isClosed) {
+      if (roleMode !== undefined || live.requiredInitialMode !== undefined) {
+        throw invalidParams('The agent closed before its requested permission mode took effect.')
+      }
       // The agent went while the values were set, which leaves the session stored and closed. Its
       // values were not refused, only not set, so there is nothing to say.
       this.update(live, {
@@ -18227,6 +18277,16 @@ export class SessionManager {
       return
     }
     const finalConfig = live.thread.session.config
+    const requiredMode = live.requiredInitialMode ?? roleMode
+    if (
+      requiredMode !== undefined &&
+      finalConfig.find((option) => option.id === modeOptionId(agentId))?.value !== requiredMode
+    ) {
+      throw invalidParams(`The agent did not start in the required mode ${requiredMode}.`)
+    }
+    delete live.roleStartMode
+    delete live.roleModeLimit
+    delete live.requiredInitialMode
     // Clear the startup-only mode hold once a user session's, Bot main/work session's, or
     // policy-resolved task step's initial mode is settled so later resumes preserve the effective mode directly.
     if (
@@ -18902,6 +18962,32 @@ export class SessionManager {
     })
     // 由 startedMode 自动派生的初始权限模式不写入全局 remembered 记忆，避免污染普通会话默认配置。
     live.skipRememberKeys = new Set([...(live.skipRememberKeys ?? []), optionId])
+  }
+
+  private holdRoleStartMode(live: Live, config: readonly ConfigOption[]): string | undefined {
+    if (live.roleStartMode === undefined) return undefined
+    const { agentId } = live.record
+    const harness = harnessOf(agentId)
+    const id = modeOptionId(agentId)
+    const mode = config.find((option) => option.id === id && option.category === 'mode')
+    if (!isRanked(harness) || mode === undefined || typeof mode.value !== 'string') {
+      throw invalidParams(`${agentId} does not offer the role's permission mode.`)
+    }
+    const requested = live.startValues[mode.id]
+    const baseline =
+      typeof requested === 'string' && isValueOf(mode, requested) ? requested : mode.value
+    const allowFullAccess = this.allowsAgentFullAccess(agentId)
+    const wanted = roleStartMode(harness, live.roleStartMode, baseline, allowFullAccess)
+    const selected =
+      live.roleModeLimit === undefined || (modeRank(harness, wanted) ?? 1) <= live.roleModeLimit
+        ? wanted
+        : startedMode(harness, wanted, live.roleModeLimit, { allowFullAccess })
+    if (!isValueOf(mode, selected)) {
+      throw invalidParams(`${agentId} does not offer the role's permission mode ${selected}.`)
+    }
+    live.startValues[mode.id] = selected
+    live.skipRememberKeys = new Set([...(live.skipRememberKeys ?? []), mode.id])
+    return selected
   }
 
   /**
@@ -19857,6 +19943,9 @@ export class SessionManager {
    */
   private startsInFullAccess(live: Live, values: Record<string, string | boolean>): boolean {
     if (live.routineMode !== null || live.routineScope !== null) return false
+    if (live.requiredInitialMode === 'read-only') return false
+    if (live.roleStartMode !== undefined && !isFullAccessMode(live.roleStartMode)) return false
+    if (live.roleModeLimit !== undefined && live.roleModeLimit < FULL_ACCESS_RANK) return false
     const { agentId } = live.record
     if (
       harnessOf(agentId) === 'pi' &&
@@ -35634,7 +35723,6 @@ export class SessionManager {
         report: false,
       }
       const options = {
-        ...this.startModeOf(params.agentId),
         ...this.rememberedModelOptions(params.agentId),
         ...params.options,
       }
@@ -35688,7 +35776,7 @@ export class SessionManager {
       title: this.toolName(callerId),
       ...(params.report ? {} : { report: false }),
     }
-    const options = { ...this.startModeOf(agentId), ...params.options }
+    const options = params.options
     const callerLive = this.live.get(callerId)
     if (callerLive?.turn && !callerLive.turn.ended) {
       this.noteTurnStreamActivity(callerLive.turn)

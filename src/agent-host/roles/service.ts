@@ -157,6 +157,7 @@ export class RolesService {
         entry.definition.suggests.agent,
         entry.definition.suggests.model,
         entry.definition.suggests.effort,
+        entry.definition.suggests.mode,
       ]
         .filter(Boolean)
         .join(' · ')

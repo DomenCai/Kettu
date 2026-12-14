@@ -3870,6 +3870,18 @@ export function createValidators(platform: Platform): Validators {
           ...(refHostName !== undefined ? { hostName: refHostName } : {}),
         }
       }
+      const roleModeLimit = o.roleModeLimit
+      if (
+        roleModeLimit !== undefined &&
+        (remoteStartedBy === undefined ||
+          role === undefined ||
+          (roleModeLimit !== 1 &&
+            roleModeLimit !== 2 &&
+            roleModeLimit !== 3 &&
+            roleModeLimit !== 4))
+      ) {
+        throw invalidParams('roleModeLimit requires a paired role start and a rank from 1 to 4.')
+      }
       const registerProject = optionalFlag(o, 'registerProject')
       // Only for the Bot work a home computer sends: the role file and how to deliver, at most.
       const botContext =
@@ -3884,6 +3896,7 @@ export function createValidators(platform: Platform): Validators {
         ...(o.prompt !== undefined ? { prompt: promptContent(o.prompt) } : {}),
         ...(preparedId !== undefined ? { preparedId } : {}),
         ...(role !== undefined ? { role } : {}),
+        ...(roleModeLimit !== undefined ? { roleModeLimit } : {}),
         ...(title !== undefined ? { title } : {}),
         ...(language !== undefined ? { language } : {}),
         ...(scope !== undefined ? { scope } : {}),

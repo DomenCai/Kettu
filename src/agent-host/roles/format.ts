@@ -1,5 +1,5 @@
 // A role of Kettu's as a Markdown file: front matter with its name, what it is for, the agent,
-// model and effort it suggests and the skills and MCP servers it needs, then the instructions
+// model, effort and permission mode it suggests and the skills and MCP servers it needs, then the instructions
 // the agent is given.
 //
 //   ---
@@ -8,6 +8,7 @@
 //   agent: claude-code
 //   model: opus
 //   effort: high
+//   mode: ask
 //   skills: [changelog-writer]
 //   mcp: [github]
 //   ---
@@ -55,7 +56,7 @@ export function parseRole(text: string): ParsedRole {
   }
   const suggests: RoleSuggests = {}
   try {
-    for (const key of ['agent', 'model', 'effort'] as const) {
+    for (const key of ['agent', 'model', 'effort', 'mode'] as const) {
       const value = suggestion(data, key)
       if (value !== undefined) suggests[key] = value
     }

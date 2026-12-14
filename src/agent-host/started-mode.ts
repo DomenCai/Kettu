@@ -172,6 +172,34 @@ export function inheritedMode(
   return startableModes(harness, ceiling, options).at(-1)!
 }
 
+/** The native read-only request may never resolve to a mode that permits edits after asking. */
+export function isReadOnlyModeRequest(value: string): boolean {
+  return ['read-only', 'read_only', 'readonly'].includes(value.trim().toLowerCase())
+}
+
+export function normalizeStartMode(harness: RankedHarness, value: string): string | null {
+  if (isReadOnlyModeRequest(value)) {
+    return harness === 'codex' || harness === 'deepseek' ? 'read-only' : null
+  }
+  const mode = normalizeModeAlias(harness, value)
+  return startableModes(harness, FULL_ACCESS_RANK).includes(mode) ? mode : null
+}
+
+/** Apply a role default without raising the permission level the session would otherwise have. */
+export function roleStartMode(
+  harness: RankedHarness,
+  wanted: string,
+  baseline: string,
+  allowFullAccess: boolean,
+): string {
+  const baselineRank = modeRank(harness, baseline) ?? 1
+  const wantedRank = modeRank(harness, wanted) ?? 1
+  if (wantedRank > baselineRank && (allowFullAccess || baselineRank < FULL_ACCESS_RANK)) {
+    return baseline
+  }
+  return startedMode(harness, wanted, baselineRank, { allowFullAccess })
+}
+
 /**
  * The mode a started session gets: `wanted` when it is one of the modes under the ceiling, else
  * the widest of them no wider than `wanted`.

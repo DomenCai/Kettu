@@ -129,6 +129,7 @@ function manager(
     botPaused?: SessionManagerDeps['botPaused']
     updateAutoResumeConcurrency?: SessionManagerDeps['updateAutoResumeConcurrency']
     commands?: SessionManagerDeps['commands']
+    roles?: SessionManagerDeps['roles']
     botChatAutoTitleEligible?: SessionManagerDeps['botChatAutoTitleEligible']
     onBotChatTitleChanged?: SessionManagerDeps['onBotChatTitleChanged']
     mcp?: SessionManagerDeps['mcp']
@@ -208,6 +209,7 @@ function manager(
       ? { updateAutoResumeConcurrency: extra.updateAutoResumeConcurrency }
       : {}),
     ...(extra.commands ? { commands: extra.commands } : {}),
+    ...(extra.roles ? { roles: extra.roles } : {}),
     ...(extra.botChatAutoTitleEligible
       ? { botChatAutoTitleEligible: extra.botChatAutoTitleEligible }
       : {}),
@@ -7299,6 +7301,95 @@ describe('started-session permission ceiling and applyStartedMode ordering', () 
     }
     return { agents, connection, prompted, setCalls, configs }
   }
+
+  it('applies a role mode without raising defaults and lets a caller explicitly override it', async () => {
+    const fake = modeAgent({
+      agentId: 'codex',
+      name: 'Codex',
+      choices: ['read-only', 'workspace-write', 'agent', 'agent-full-access'],
+      initialMode: (call) => (call === 4 ? 'read-only' : 'workspace-write'),
+    })
+    const { sessions } = manager(
+      {},
+      {
+        agents: fake.agents,
+        roles: {
+          resolve: async (ref) => ({
+            ref,
+            title: ref,
+            instructions: 'Inspect the project.',
+            needs: { skills: [], mcp: [] },
+            suggests: { mode: ref === 'developer' ? 'full-access' : 'read-only' },
+          }),
+        },
+      },
+    )
+    await sessions.load()
+    const desktop = await sessions.create({
+      agentId: 'codex',
+      projectPath: '/repo',
+      role: 'developer',
+    })
+    expect((await sessions.toolMode(desktop.id))?.id).toBe('workspace-write')
+    const review = await sessions.startFromTool(desktop.id, {
+      prompt: 'Review changes',
+      role: 'reviewer',
+      options: {},
+      report: false,
+    })
+    expect((await sessions.toolMode(review))?.id).toBe('read-only')
+    const override = await sessions.startFromTool(desktop.id, {
+      prompt: 'Fix the test',
+      role: 'reviewer',
+      mode: 'workspace-write',
+      options: {},
+      report: false,
+    })
+    expect((await sessions.toolMode(override))?.id).toBe('workspace-write')
+    const paired = await sessions.create({
+      agentId: 'codex',
+      projectPath: '/repo',
+      remoteStartedBy: { hostId: 'paired', sessionId: 'parent' },
+      role: 'developer',
+      roleModeLimit: 3,
+    })
+    expect((await sessions.toolMode(paired.id))?.id).toBe('read-only')
+  })
+
+  it('does not send a role prompt if the agent refuses native read-only mode', async () => {
+    const fake = modeAgent({
+      agentId: 'codex',
+      name: 'Codex',
+      choices: ['read-only', 'workspace-write', 'agent', 'agent-full-access'],
+      initialMode: () => 'workspace-write',
+      onSetMode: (_mode, current) => current,
+    })
+    const { sessions } = manager(
+      {},
+      {
+        agents: fake.agents,
+        roles: {
+          resolve: async (ref) => ({
+            ref,
+            title: ref,
+            instructions: 'Inspect the project.',
+            needs: { skills: [], mcp: [] },
+            suggests: { mode: 'read-only' },
+          }),
+        },
+      },
+    )
+    await sessions.load()
+    await expect(
+      sessions.create({
+        agentId: 'codex',
+        projectPath: '/repo',
+        prompt: [{ type: 'text', text: 'Review the project' }],
+        role: 'reviewer',
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_params' })
+    expect(fake.prompted).toEqual([])
+  })
 
   it('refreshes config and startValues after applyStartedMode fallback so the first prompt is not falsely held', async () => {
     // Claude Code starts at bypassPermissions (rank 4); ceiling is 3 (auto), agent refuses auto,

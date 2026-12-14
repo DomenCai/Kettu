@@ -69,11 +69,13 @@ import {
   FULL_ACCESS_RANK,
   inheritedMode,
   isRanked,
+  isReadOnlyModeRequest,
   modeLabel,
   modeRank,
-  normalizeModeAlias,
+  normalizeStartMode,
   startableModes,
   startedCeiling,
+  startedMode,
   type ModeRank,
   type RankedHarness,
   type StartedScope,
@@ -982,6 +984,7 @@ export const SESSION_TOOLS: Tool[] = [
             agent: { type: 'string' },
             model: { type: 'string' },
             effort: { type: 'string' },
+            mode: { type: 'string' },
           },
           ['id', 'name', 'description'],
         ),
@@ -1144,6 +1147,7 @@ export const SESSION_TOOLS: Tool[] = [
         object(
           {
             ...INFO,
+            requested_mode: { type: 'string' },
             mode_lowered: { type: 'boolean' },
             worktree_forced: { type: 'boolean' },
             held: { type: 'boolean' },
@@ -2542,6 +2546,7 @@ export class SessionTools {
       agent?: string
       model?: string
       effort?: string
+      mode?: string
     }[],
     hostLabel?: string,
   ): CallToolResult {
@@ -2551,6 +2556,7 @@ export class SessionTools {
         role.agent ? `agent: ${role.agent}` : null,
         role.model ? `model: ${role.model}` : null,
         role.effort ? `effort: ${role.effort}` : null,
+        role.mode ? `mode: ${role.mode}` : null,
       ].filter((part): part is string => part !== null)
       return details.length > 0
         ? `${role.id}: ${role.name} (${details.join('; ')})`
@@ -2739,6 +2745,9 @@ export class SessionTools {
     const harness = harnessOf(agentId)
     const name = this.deps.agents().find((status) => status.id === agentId)?.name ?? agentId
     if (!this.isRankedTarget(harness)) {
+      if (isReadOnlyModeRequest(value)) {
+        throw notAllowed(`${name} does not offer native read-only mode here.`)
+      }
       if (!this.deps.agentOptions(agentId) || (await this.deps.optionsStale?.(agentId))) {
         await this.deps.readOptions(agentId).catch(() => {})
       }
@@ -2763,8 +2772,8 @@ export class SessionTools {
       }
       return { kind: 'unranked', optionId: unranked.optionId, value: matched.id }
     }
-    const normalized = normalizeModeAlias(harness, value)
-    if (!startableModes(harness, FULL_ACCESS_RANK).includes(normalized)) {
+    const normalized = normalizeStartMode(harness, value)
+    if (normalized === null) {
       throw new SessionToolError(
         'not_allowed',
         `${name} has no mode ${value} that a session you start can have. ` +
@@ -3566,6 +3575,7 @@ export class SessionTools {
 
     // Bot main conversations share `start_session`, routing through Bot quotas, offline queue, and ledger.
     if (botDispatchId && this.deps.botDispatch) {
+      if (named !== undefined) throw invalid('Roles are unavailable for Bot work dispatch.')
       return this.startForBotMain(caller, botDispatchId, {
         ...(botMainId === null ? { fromFolderWork: true as const } : {}),
         remoteHost,
@@ -3712,8 +3722,12 @@ export class SessionTools {
       target = fallback.id
       agentId = target
     }
+    const requestedMode = rawWantedMode ?? role?.suggests.mode
     const resolvedWanted =
-      rawWantedMode === undefined ? undefined : await this.resolveWantedMode(target, rawWantedMode)
+      requestedMode === undefined ? undefined : await this.resolveWantedMode(target, requestedMode)
+    if (rawWantedMode === undefined && resolvedWanted?.kind === 'unranked') {
+      throw notAllowed(`A role cannot select an unranked permission mode for ${target}.`)
+    }
     const wanted = resolvedWanted?.kind === 'ranked' ? resolvedWanted.mode : undefined
     const carried = external ? {} : this.deps.carried(caller.sessionId, target)
     const fits = role !== null && (wantedAgent === undefined || suggested?.id === target)
@@ -3742,7 +3756,7 @@ export class SessionTools {
         prompt,
         ...(value === undefined ? {} : { title: value }),
         ...(agentId === undefined ? {} : { agentId }),
-        ...(wanted === undefined ? {} : { mode: wanted }),
+        ...(rawWantedMode !== undefined && wanted !== undefined ? { mode: wanted } : {}),
         ...(role ? { role: role.ref } : {}),
         ...(targetProjectPath === undefined ? {} : { projectPath: targetProjectPath }),
         ...(effectiveWorktree ? { worktree: true } : {}),
@@ -3782,6 +3796,7 @@ export class SessionTools {
             : ''),
       {
         ...infoOf(session, ownerId, undefined, current, choices),
+        ...(requestedMode ? { requested_mode: requestedMode } : {}),
         ...(lowered ? { mode_lowered: true } : {}),
         ...(held ? { held: true } : {}),
         ...(role ? { role: role.title } : {}),
@@ -4050,7 +4065,19 @@ export class SessionTools {
     } catch (error) {
       mapHostError(error)
     }
+    const role = catalog.roles.find((item) => item.id === params.roleRef)
+    if (params.roleRef !== undefined && role === undefined) {
+      throw new SessionToolError(
+        'not_found',
+        `No role ${params.roleRef} on "${remoteHost.name}". Call list_agents with that host to see its roles.`,
+      )
+    }
     const usable = catalog.agents.filter((a) => a.status !== 'not_installed')
+    const suggested =
+      role?.agent === undefined
+        ? undefined
+        : (usable.find((a) => a.id === role.agent) ??
+          usable.find((a) => harnessOf(a.id) === role.agent))
     let chosenAgent: RemoteAgentCatalogEntry | undefined
     if (params.askedAgent) {
       chosenAgent = catalog.agents.find((a) => a.id === params.askedAgent)
@@ -4070,6 +4097,7 @@ export class SessionTools {
       const preferredAgent = callerInfo?.agentId ?? this.deps.defaultAgent?.() ?? null
       const preferredHarness = preferredAgent ? harnessOf(preferredAgent) : null
       chosenAgent =
+        suggested ??
         (preferredAgent
           ? usable.find((a) => a.id === preferredAgent && a.status === 'ready')
           : undefined) ??
@@ -4087,9 +4115,17 @@ export class SessionTools {
     }
 
     const targetHarness = harnessOf(chosenAgent.id)
+    const fits =
+      role !== undefined && (role.agent === undefined || suggested?.id === chosenAgent.id)
+    const wished = fits ? this.wishedOptions(role, params.pick, chosenAgent) : null
+    const left = [
+      ...(role?.agent && !suggested && !params.askedAgent ? [`the agent ${role.agent}`] : []),
+      ...(wished?.left ?? []),
+    ]
+    const pick = wished?.pick ?? params.pick
     const options: Record<string, string | boolean> = {}
-    if (params.pick.model) options.model = params.pick.model
-    if (params.pick.effort) options.thought_level = params.pick.effort
+    if (pick.model) options.model = pick.model
+    if (pick.effort) options.thought_level = pick.effort
     if (params.pick.serviceTier) {
       if (chosenAgent.serviceTiers && chosenAgent.serviceTiers.length > 0) {
         const matched = matchServiceTier(chosenAgent.serviceTiers, params.pick.serviceTier)
@@ -4119,8 +4155,17 @@ export class SessionTools {
       scope === 'same-scope'
         ? (starter ?? FULL_ACCESS_RANK)
         : (Math.min(starter ?? 3, 3) as ModeRank)
-    if (params.rawWantedMode !== undefined) {
+    const requestedMode = params.rawWantedMode ?? role?.mode
+    let lowered = false
+    let roleModeLimit: ModeRank | undefined
+    let roleModeRequested: string | undefined
+    if (requestedMode !== undefined) {
       if (!this.isRankedTarget(targetHarness, chosenAgent)) {
+        if (params.rawWantedMode === undefined || isReadOnlyModeRequest(requestedMode)) {
+          throw notAllowed(
+            `${chosenAgent.name} on "${remoteHost.name}" cannot use mode ${requestedMode} for this start.`,
+          )
+        }
         const unrankedModes = chosenAgent.modes ?? []
         if (unrankedModes.length === 0) {
           throw new SessionToolError(
@@ -4128,7 +4173,7 @@ export class SessionTools {
             `The mode of ${chosenAgent.name} on "${remoteHost.name}" cannot be chosen here. Leave mode out.`,
           )
         }
-        const trimmed = params.rawWantedMode.trim()
+        const trimmed = requestedMode.trim()
         const lower = trimmed.toLowerCase()
         const matched =
           unrankedModes.find((m) => m.id === trimmed) ??
@@ -4136,31 +4181,35 @@ export class SessionTools {
         if (!matched) {
           throw new SessionToolError(
             'not_allowed',
-            `${chosenAgent.name} on "${remoteHost.name}" has no mode ${params.rawWantedMode}.`,
+            `${chosenAgent.name} on "${remoteHost.name}" has no mode ${requestedMode}.`,
           )
         }
         options.mode = matched.id
         resolvedMode = { id: matched.id, name: matched.name }
       } else {
-        const normalized = normalizeModeAlias(targetHarness, params.rawWantedMode)
-        if (!startableModes(targetHarness, FULL_ACCESS_RANK).includes(normalized)) {
+        const normalized = normalizeStartMode(targetHarness, requestedMode)
+        if (normalized === null) {
           throw new SessionToolError(
             'not_allowed',
-            `${chosenAgent.name} on "${remoteHost.name}" has no mode ${params.rawWantedMode}.`,
+            `${chosenAgent.name} on "${remoteHost.name}" has no mode ${requestedMode}.`,
           )
         }
-        const allowed = startableModes(targetHarness, remoteCeiling, {
-          allowFullAccess: allowRemoteFull,
-        })
-        const effective = allowed.includes(normalized)
-          ? normalized
-          : (startableModes(
-              targetHarness,
-              Math.min(remoteCeiling, modeRank(targetHarness, normalized) ?? 1) as ModeRank,
-              { allowFullAccess: allowRemoteFull },
-            ).at(-1) ?? normalized)
-        options.mode = effective
-        resolvedMode = { id: effective, name: modeLabel(targetHarness, effective).name }
+        if (params.rawWantedMode === undefined) {
+          roleModeRequested = normalized
+          roleModeLimit = remoteCeiling === FULL_ACCESS_RANK && !allowRemoteFull ? 3 : remoteCeiling
+          if (starter !== null) {
+            options.mode = inheritedMode(targetHarness, roleModeLimit, {
+              allowFullAccess: allowRemoteFull,
+            })
+          }
+        } else {
+          const effective = startedMode(targetHarness, normalized, remoteCeiling, {
+            allowFullAccess: allowRemoteFull,
+          })
+          lowered = effective !== normalized
+          options.mode = effective
+          resolvedMode = { id: effective, name: modeLabel(targetHarness, effective).name }
+        }
       }
     } else if (this.isRankedTarget(targetHarness, chosenAgent) && starter !== null) {
       const inherited = inheritedMode(targetHarness, remoteCeiling, {
@@ -4183,6 +4232,7 @@ export class SessionTools {
         ...(params.title ? { title: params.title } : {}),
         ...(Object.keys(options).length > 0 ? { options } : {}),
         ...(params.roleRef ? { role: params.roleRef } : {}),
+        ...(roleModeLimit === undefined ? {} : { roleModeLimit }),
         worktree: params.worktree,
         ...(params.repositories ? { repositories: params.repositories } : {}),
         report: params.report,
@@ -4192,6 +4242,14 @@ export class SessionTools {
       mapHostError(error)
     }
 
+    if (roleModeRequested !== undefined) {
+      // The target applies its live defaults, including preferences absent from the catalog.
+      const effective = await dispatcher
+        .inspectRemoteSession(remoteHost.hostId!, created.id)
+        .catch(() => null)
+      resolvedMode = effective?.mode ?? null
+      lowered = resolvedMode !== null && resolvedMode.id !== roleModeRequested
+    }
     const session = summaryToToolSession(created, true, ownerId)
     const effectiveProjectName =
       resolvedProject.path === null || created.scratch
@@ -4206,6 +4264,10 @@ export class SessionTools {
     const text =
       `Started "${titleOf(session)}" (id: ${session.id}, agent: ${session.agentId}) ` +
       `on "${remoteHost.name}"${whereProject}${modeText(resolvedMode)}. ` +
+      (lowered ? `Requested mode ${requestedMode} was limited to ${resolvedMode?.id}. ` : '') +
+      (left.length > 0
+        ? `The role suggested ${listed(left)}, which is not available there. `
+        : '') +
       (external
         ? 'Use get_session or read_session_history to check progress and read the reply.'
         : 'Kettu will report back when its turn ends; do not poll in a loop.')
@@ -4214,6 +4276,9 @@ export class SessionTools {
         hostId: remoteHost.hostId,
         hostName: remoteHost.name,
       }),
+      ...(requestedMode ? { requested_mode: requestedMode } : {}),
+      ...(lowered ? { mode_lowered: true } : {}),
+      ...(role ? { role: role.name } : {}),
     })
   }
 
@@ -4234,14 +4299,23 @@ export class SessionTools {
     suggests: RoleSuggests,
     pick: StartPick,
   ): Promise<{ pick: StartPick; set: string[]; left: string[] }> {
-    const wished: StartPick = { ...pick }
-    const set: string[] = []
-    const left: string[] = []
-    if (suggests.model === undefined && suggests.effort === undefined) return { pick, set, left }
+    if (suggests.model === undefined && suggests.effort === undefined) {
+      return { pick, set: [], left: [] }
+    }
     if (!this.deps.agentOptions(agentId) || (await this.deps.optionsStale?.(agentId))) {
       await this.deps.readOptions(agentId).catch(() => {})
     }
-    const offer = offered(this.deps.agentOptions(agentId))
+    return this.wishedOptions(suggests, pick, offered(this.deps.agentOptions(agentId)))
+  }
+
+  private wishedOptions(
+    suggests: RoleSuggests,
+    pick: StartPick,
+    offer: { models: OfferedModel[] | null; efforts: string[] | null },
+  ): { pick: StartPick; set: string[]; left: string[] } {
+    const wished: StartPick = { ...pick }
+    const set: string[] = []
+    const left: string[] = []
     let chosen: OfferedModel | undefined
     if (pick.model === undefined && suggests.model !== undefined) {
       const wanted = suggests.model.toLowerCase()

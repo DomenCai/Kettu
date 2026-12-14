@@ -257,6 +257,30 @@ describe('main host-bridge', () => {
     if (!offline.ok) expect(offline.code).toBe('offline')
   })
 
+  it('does not retry a refused paired role start without its origin', async () => {
+    const callHost = vi.fn(async () => {
+      throw new PortRequestError({ code: 'invalid_params', message: 'Role cannot use this mode' })
+    })
+    const result = await handleHostBridgeCall({
+      hosts: [makeHost({ id: 'paired' })],
+      openHostIds: new Set(['paired']),
+      callHost,
+      call: {
+        kind: 'create_session',
+        hostId: 'paired',
+        params: {
+          agentId: 'codex',
+          projectPath: '/srv/app',
+          role: 'reviewer',
+          roleModeLimit: 1,
+          remoteStartedBy: { hostId: 'local', sessionId: 'parent' },
+        },
+      },
+    })
+    expect(result.ok).toBe(false)
+    expect(callHost).toHaveBeenCalledTimes(1)
+  })
+
   it('路由 mark_session_read 到 sessions.toolMarkRead，透传 conflict，并对旧版主机执行安全降级', async () => {
     const hosts: HostStatus[] = [
       makeHost({ id: 'new-host', name: 'New Host', platform: 'linux' }),

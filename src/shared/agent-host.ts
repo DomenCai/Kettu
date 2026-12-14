@@ -1736,6 +1736,8 @@ export interface RoleSuggests {
   /** A model's id or name as the agent lists it. */
   model?: string
   effort?: string
+  /** A permission mode default, bounded by the mode the session could otherwise use. */
+  mode?: string
 }
 
 /** One of Kettu's roles that a file holds, a plugin's or the user's own. */
@@ -2306,6 +2308,8 @@ export interface HostContract {
       worktree?: { base: string; branch?: string; repositories?: string[] }
       // A role to start as, by its `ref`: its instructions go to the agent with the session.
       role?: string
+      /** Maximum mode rank for a paired host applying a role default. */
+      roleModeLimit?: 1 | 2 | 3 | 4
       // Optional explicit session title (used by remote Bot work dispatches).
       title?: string
       // Optional BCP 47 UI language tag of the client sending the first message, used for
