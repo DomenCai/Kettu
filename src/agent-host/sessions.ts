@@ -17911,7 +17911,7 @@ export class SessionManager {
       if (live.record.parentId !== null) {
         const parent =
           this.live.get(live.record.parentId)?.record ?? this.records.get(live.record.parentId)
-        if (!parent) return null
+        if (!parent || this.isArchived(parent)) return null
         const expected = parent.worktree?.path ?? null
         const actual = live.record.worktree?.path ?? null
         if (
@@ -20422,11 +20422,6 @@ export class SessionManager {
       }
       this.clearReturnedForRetry(sessionId, failed.prompt.content)
       // The same prompt again, under its own entry; the turn attaches the session if it has to.
-      if (failed.prompt.cliOutcome?.reason === 'failed') {
-        this.emit(live, [
-          { op: 'entry.update', id: failed.prompt.id, changes: { cliOutcome: undefined } },
-        ])
-      }
       this.startTurn(
         live,
         failed.prompt.content,
@@ -25284,6 +25279,11 @@ export class SessionManager {
     recoverGoneWorktree?: boolean,
     retryNoticeId: string | null = null,
   ): void {
+    // Retry and sign-in recovery both reuse the original prompt.
+    const prompt = entryId === null ? undefined : live.thread.byId[entryId]
+    if (prompt?.kind === 'user' && prompt.cliOutcome?.reason === 'failed') {
+      this.emit(live, [{ op: 'entry.update', id: prompt.id, changes: { cliOutcome: undefined } }])
+    }
     const turn = this.openTurn(
       live,
       now,

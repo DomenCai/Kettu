@@ -7237,7 +7237,7 @@ describe('started-session permission ceiling and applyStartedMode ordering', () 
         configs.set(sessionId, config)
         return { sessionId, config }
       }),
-      setMode: vi.fn(async (_id: string, _mode: string) => {}),
+      setMode: vi.fn<AgentConnection['setMode']>().mockResolvedValue(undefined),
       setConfigOption: vi.fn(
         async (sessionId: string, optionId: string, value: string | boolean) => {
           setCalls.push({ sessionId, optionId, value })

@@ -103,16 +103,41 @@ it('surfaces a pending approval without answering it', async () => {
   expect(await call('stop', { id: pending.id })).toMatchObject({ id: pending.id })
 }, 15000)
 
-it('updates the original CLI outcome when the owner retries a failed prompt', async () => {
+it('rejects a prepared child when its CLI parent has already been archived', async () => {
   const window = host.connect()
-  const { id, turn, status } = await run('/out-of-credit')
-  expect(status).toBe('failed')
-  await window.request('sessions.retry', { sessionId: String(id) })
-  expect(await call('wait', { id, turn, timeout: 5 })).toMatchObject({
-    status: 'completed',
-    last_reply: expect.stringContaining('Topped up'),
-  })
+  const { id } = await run('Start here')
+  await call('archive', { id })
+  const params = { agentId: 'fake-agent' as const, projectPath: host.project, parentId: String(id) }
+  const prepared = await window.request('sessions.prepare', params)
+  await expect(
+    window.request('sessions.create', {
+      ...params,
+      preparedId: prepared.id,
+      prompt: [{ type: 'text', text: 'Start' }],
+    }),
+  ).rejects.toThrow(/parent session/)
 }, 15000)
+
+it.each([
+  ['/out-of-credit', 'Topped up'],
+  ['/auth-required', 'Signed in again'],
+])(
+  'updates the original CLI outcome on retry after %s',
+  async (scenario, answer) => {
+    const window = host.connect()
+    const { id, turn, status } = await run(scenario)
+    expect(status).toBe('failed')
+    if (scenario === '/auth-required') {
+      await window.request('agents.authenticate', { agentId: 'fake-agent', methodId: 'fake-login' })
+    }
+    await window.request('sessions.retry', { sessionId: String(id) })
+    expect(await call('wait', { id, turn, timeout: 5 })).toMatchObject({
+      status: 'completed',
+      last_reply: expect.stringContaining(answer),
+    })
+  },
+  15000,
+)
 
 it('keeps queued prompts separate and leaves timed out work running', async () => {
   const { id, turn } = await call('run', {
