@@ -153,7 +153,24 @@ export class AgentCli {
       summary.permissionCount > 0
     const active = info.status === 'running' || info.status === 'starting'
     const waiting = () => result(blocked ? 'awaiting_permission' : 'running')
-    if (turn && pending.some((item) => item.from?.cliTurn === turn)) return waiting()
+    if (turn && pending.some((item) => item.from?.cliTurn === turn)) {
+      const last = summary.lastTurn
+      if (
+        !active &&
+        !blocked &&
+        (info.status === 'failed' ||
+          info.status === 'auth_required' ||
+          last?.reason === 'failed' ||
+          last?.reason === 'limit' ||
+          summary.interrupted)
+      ) {
+        return result('blocked', {
+          queued: true,
+          error: info.error ?? last?.error ?? 'Resume the session in Kettu to deliver this prompt.',
+        })
+      }
+      return waiting()
+    }
     if (!turn && (blocked || active)) return waiting()
     if (turn) {
       const match = await this.sessions.cliTurn(id, turn)
@@ -165,8 +182,8 @@ export class AgentCli {
       }
       if (match.reason === 'cancelled') return result('cancelled')
       if (match.reason && match.reason !== 'end_turn')
-        return result('failed', { error: match.reason })
-      if (match.latest && (blocked || active)) return waiting()
+        return result('failed', { error: match.error ?? match.reason })
+      if (!match.settled && match.latest && (blocked || active)) return waiting()
       if (match.reason === 'end_turn') return result('completed', { last_reply: match.reply })
       if (!match.latest)
         return result('failed', { error: 'Turn ended without a completion record' })

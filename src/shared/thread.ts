@@ -1197,6 +1197,8 @@ export type ThreadEntry =
       steered?: boolean
       /** Set for a prompt another session's agent sent. */
       from?: FromSession
+      /** Terminal outcome of a CLI submission and the last entry belonging to it. */
+      cliOutcome?: { reason: StopReason | 'failed'; endEntryId: string; error?: string }
       /** Set for a message a paired device sent; the host's own windows send none. */
       device?: FromDevice
       /** Set for a message the owner sent from a Bot's chat channel, such as a Telegram chat. */

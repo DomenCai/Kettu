@@ -20065,6 +20065,7 @@ export class SessionManager {
         const givenBack = agentAddedNothing(live.thread, turn.entryId)
         if (givenBack) turn.attachments = []
         this.finishTurn(live, turn, null)
+        this.settleCliTurn(live, turn, 'failed', notice.description ?? notice.title)
         live.cutNoticeId = null
         this.emit(live, [
           {
@@ -27837,6 +27838,7 @@ export class SessionManager {
       live.record.lastTurn = { reason: stopReason, endedAt, workedMs }
     }
     this.closeOpenEntries(live)
+    if (first && stopReason) this.settleCliTurn(live, turn, stopReason)
     live.interruptibleWaits.clear()
     if (live.thread.session.waitingBackground) this.update(live, { waitingBackground: false })
     live.activity.clear()
@@ -27898,6 +27900,29 @@ export class SessionManager {
     ])
     this.maybeAppendFileAccessFallback(live, stopReason)
     return id
+  }
+
+  private settleCliTurn(
+    live: Live,
+    turn: Turn,
+    reason: StopReason | 'failed',
+    error?: string,
+  ): void {
+    const prompt = turn.entryId === null ? undefined : live.thread.byId[turn.entryId]
+    if (prompt?.kind !== 'user' || !prompt.from?.cliTurn || prompt.cliOutcome) return
+    this.emit(live, [
+      {
+        op: 'entry.update',
+        id: prompt.id,
+        changes: {
+          cliOutcome: {
+            reason,
+            endEntryId: live.thread.order.at(-1) ?? prompt.id,
+            ...(error ? { error } : {}),
+          },
+        },
+      },
+    ])
   }
 
   /** 取会话当前有效的模型配置选项；若配置中的模型值为空串，则回退到持久化记录的 model。 */
@@ -29503,6 +29528,7 @@ export class SessionManager {
     if (givenBack) turn.attachments = []
     this.finishTurn(live, turn, null)
     live.record.lastTurn = nextLastTurn
+    this.settleCliTurn(live, turn, 'failed', failureText)
     this.planContinue(live.record)
     const existingNoticeId =
       (error instanceof AgentRequestError ? error.noticeId : null) ?? autoCompact?.noticeId ?? null
@@ -29780,6 +29806,7 @@ export class SessionManager {
       const title = this.conversionFailureTitle(conversionFailure)
       this.finishTurn(live, turn, null)
       live.failure = null
+      this.settleCliTurn(live, turn, 'failed', description)
       live.record.lastTurn = this.failedTurn(live, `${title}: ${description}`, now, {
         allowLimit: false,
       })
@@ -29864,6 +29891,7 @@ export class SessionManager {
       )
       return
     }
+    this.settleCliTurn(live, turn, 'failed', failure.message)
     this.planContinue(live.record)
     this.touch(live.id)
     this.reportRun(live, { stopReason: null, error: failure, usage: null, turn })
@@ -35217,6 +35245,20 @@ export class SessionManager {
       start = entries.findLastIndex(matches)
     }
     if (start < 0) return null
+    const prompt = entries[start]!
+    const outcome = prompt.kind === 'user' ? prompt.cliOutcome : undefined
+    if (outcome) {
+      const end = entries.findIndex(
+        (entry, index) => index >= start && entry.id === outcome.endEntryId,
+      )
+      return {
+        settled: true as const,
+        latest: end === entries.length - 1,
+        reason: outcome.reason,
+        error: outcome.error,
+        reply: end < 0 ? null : latestTurnReply(entries.slice(start, end + 1)),
+      }
+    }
     let end = start + 1
     while (end < entries.length) {
       const entry = entries[end]!
@@ -35225,8 +35267,10 @@ export class SessionManager {
     }
     const slice = entries.slice(start, end)
     return {
+      settled: false as const,
       latest: end === entries.length,
       reason: slice.findLast((item) => item.kind === 'turn_end')?.stopReason,
+      error: undefined,
       reply: latestTurnReply(slice),
     }
   }

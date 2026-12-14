@@ -118,3 +118,38 @@ it('keeps queued prompts separate and leaves timed out work running', async () =
   await call('stop', { id })
   expect(await call('wait', { id, turn, timeout: 5 })).toMatchObject({ status: 'cancelled' })
 }, 15000)
+
+it('preserves a completed CLI reply after an agent reports separate background work', async () => {
+  const { id, turn, last_reply } = await run('/requests --then 600')
+  expect(last_reply).toContain('One request answers this')
+  await expect
+    .poll(async () => (await call('inspect', { id })).last_reply)
+    .toContain('The background task finished')
+  expect(await call('result', { id, turn })).toMatchObject({
+    status: 'completed',
+    last_reply,
+  })
+}, 15000)
+
+it('reports that a queued CLI prompt is blocked when the preceding turn fails', async () => {
+  const { id, turn } = await call('run', {
+    agent: 'fake-agent',
+    project: host.project,
+    prompt: '/error --hold 800',
+  })
+  if (typeof id !== 'string') throw new Error('Expected a CLI session ID')
+  const pending = await call('send', { id, text: 'Next prompt' })
+  expect(pending.delivered).toBe('queued')
+  expect(await call('wait', { id, turn, timeout: 4 })).toMatchObject({ status: 'failed' })
+  expect(await call('wait', { id, turn: pending.turn, timeout: 2 })).toMatchObject({
+    status: 'blocked',
+    queued: true,
+    error: expect.any(String),
+  })
+  const window = host.connect()
+  await window.request('sessions.resumeQueue', { sessionId: id })
+  expect(await call('wait', { id, turn: pending.turn, timeout: 5 })).toMatchObject({
+    status: 'completed',
+    last_reply: expect.any(String),
+  })
+}, 15000)
