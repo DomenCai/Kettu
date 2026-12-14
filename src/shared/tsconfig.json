@@ -26,6 +26,7 @@
     "**/*.test.ts",
     // Node.js only: the desktop's processes' logs, host sockets, and Electron's Node runtime lookup.
     "log/**",
+    "agent-cli-ipc.ts",
     "socket-port.ts",
     "node-runtime.ts",
     "antigravity-config-link.ts",
