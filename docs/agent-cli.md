@@ -42,15 +42,18 @@ Use the full `id` and opaque `turn` returned by `run` or `send`. Both commands s
 return by default. Add `--wait` to receive the outcome in one invocation. Supplying `--turn`
 keeps a wait or result tied to that submission even if another message is queued. Omit it
 to read the latest state. A completed turn returns `last_reply` without the prompt or tool log.
-Waiting exits with 0 on completion, 1 on failure or cancellation, 4 for an approval and 124
-on timeout. A timeout leaves the session running. Handle an approval in Kettu and wait again.
+Waiting exits with 0 on completion, 1 on failure, cancellation or blocked delivery, 4 for an
+approval and 124 on timeout. A timeout leaves the session running. Handle an approval in Kettu
+and wait again. When a preceding failure pauses a queued submission, `status: blocked` and
+`queued: true` mean the prompt is retained. Resume the queue and wait using the same turn ID.
 
 The desktop owner can inspect, steer and stop CLI sessions. CLI clients can read ordinary
 visible sessions and manage CLI-created sessions on the selected host. All clients of the
 same OS account that can read the private connection file share this authority. The endpoint
 uses a local Unix socket or Windows named pipe. Its credential rotates on host startup.
 There is no grant UI for controlling other sessions yet. The CLI denies those writes,
-including writes to sessions created through external MCP.
+including writes to sessions created through external MCP. Archive a CLI parent in the desktop
+app if it has a sub-session created outside the CLI. This protects the entire sub-session tree.
 
 ## Roles
 
@@ -74,6 +77,8 @@ Markdown file through the commands-roles domain. Pairing alone does not install 
 
 1. Resolve the role on the execution host. Explicit choices override role defaults. Missing
    fields keep existing inheritance and agent defaults. Do not change remembered preferences.
+   A workflow step's role can narrow its task permission policy. On a paired host, a legacy
+   sender's automatic mode supplies the baseline for the role.
 2. A role can narrow the baseline permission level. Accept supported native modes and Kettu
    aliases such as `ask`, `accept-edits`, `auto` and `full-access`. Apply the caller's permission
    ceiling and the execution host's limits before delivering the prompt. Report the requested
