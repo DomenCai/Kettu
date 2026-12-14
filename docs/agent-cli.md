@@ -17,8 +17,11 @@ its output and approval requests. The daemon owns separate data and sessions.
 
 ## Command contract
 
-The commands below describe the target interface. Existing daemon commands such as
-`kettu run` and `kettu logs` keep their meaning.
+Use a CLI and host built from the same revision. After `pnpm build`, substitute
+`node out/daemon/main.cjs` for `kettu` in the examples. For an unpackaged desktop, set
+`KETTU_USER_DATA` to its data directory in both processes. Pass `--daemon` on every command
+for the headless host. Existing daemon commands such as `kettu run` and `kettu logs` keep
+their meaning. The project defaults to the current directory.
 
 ```sh
 kettu agent providers --json
@@ -28,23 +31,26 @@ kettu agent run --agent codex --mode workspace-write --prompt "Run the unit test
 kettu agent ls --json
 kettu agent inspect ID --json
 kettu agent send ID --prompt-file follow-up.md --no-wait --json
-kettu agent wait ID --timeout 540 --json
-kettu agent result ID --json
+kettu agent wait ID --turn TURN --timeout 540 --json
+kettu agent result ID --turn TURN --json
 kettu agent logs ID --json
 kettu agent stop ID --json
 kettu agent archive ID --json
 ```
 
-Use a full session ID for follow-ups. A wait must refer to the submitted turn, including
-queued work. An idle gap or an earlier reply cannot establish success. Distinguish completion,
-failure, approval required, cancellation and timeout. Timing out leaves the session running.
-Keep diagnostics separate from machine-readable output. A result returns the final answer
-without mixing in prompts, tool calls or reasoning.
+Use the full `id` and opaque `turn` returned by `run` or `send`. Both commands submit and
+return by default. Add `--wait` to receive the outcome in one invocation. Supplying `--turn`
+keeps a wait or result tied to that submission even if another message is queued. Omit it
+to read the latest state. A completed turn returns `last_reply` without the prompt or tool log.
+Waiting exits with 0 on completion, 1 on failure or cancellation, 4 for an approval and 124
+on timeout. A timeout leaves the session running. Handle an approval in Kettu and wait again.
 
 The desktop owner can inspect, steer and stop CLI sessions. CLI clients can read ordinary
-visible sessions and manage CLI-created sessions on the selected host. Changes to other
-sessions require a separate owner grant. Deny them while no such grant exists. Preserve
-existing private session boundaries and keep external MCP ownership separate.
+visible sessions and manage CLI-created sessions on the selected host. All clients of the
+same OS account that can read the private connection file share this authority. The endpoint
+uses a local Unix socket or Windows named pipe. Its credential rotates on host startup.
+There is no grant UI for controlling other sessions yet. The CLI denies those writes,
+including writes to sessions created through external MCP.
 
 ## Roles
 
@@ -68,13 +74,16 @@ Markdown file through the commands-roles domain. Pairing alone does not install 
 
 1. Resolve the role on the execution host. Explicit choices override role defaults. Missing
    fields keep existing inheritance and agent defaults. Do not change remembered preferences.
-2. Accept native permission modes and supported Kettu aliases. Apply the caller's permission
+2. A role can narrow the baseline permission level. Accept supported native modes and Kettu
+   aliases such as `ask`, `accept-edits`, `auto` and `full-access`. Apply the caller's permission
    ceiling and the execution host's limits before delivering the prompt. Report the requested
    and effective mode when they differ. Reject unsupported modes. Never substitute an approval
    prompt for an explicit request for native read-only operation.
 3. Use the same rules for desktop, local and paired session tools, and CLI starts. Validate
    again on the host, including when a role comes from a plugin. Do not assume Pi has managed
    permission modes enabled. Mode selection alone cannot isolate every external tool.
+   Only Codex and DeepSeek support the strict `read-only` request here. Roles cannot
+   select unranked permission modes or be used for Bot work dispatch.
 
 ## Verification and rollout
 
