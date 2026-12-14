@@ -33,6 +33,8 @@ import { readJsonFile } from '../main/json-file'
 import { parseSettingsFile } from '../main/settings-schema'
 import { nodeSystemReleaseForRun } from '../main/system-name'
 import { accountLine, login, logout } from './account'
+import { AGENT_HELP } from './agent-args'
+import { runAgentCommand } from './agent-cli'
 import { HELP, parseCommand, PROXY_HELP, type Command } from './args'
 import {
   callControl,
@@ -874,7 +876,10 @@ async function proxyCli(socket: string, data: string, command: ProxyCliCommand):
 }
 
 async function run(
-  command: Exclude<Command, { kind: 'help' | 'proxy-help' | 'version' | 'usage' | 'mcp' }>,
+  command: Exclude<
+    Command,
+    { kind: 'help' | 'agent-help' | 'proxy-help' | 'version' | 'usage' | 'mcp' | 'agent' }
+  >,
 ) {
   const data = dataPath({
     platform: process.platform,
@@ -1213,29 +1218,42 @@ async function main(argv: string[]): Promise<number> {
     out(PROXY_HELP)
     return 0
   }
+  if (command.kind === 'agent-help') {
+    out(AGENT_HELP)
+    return 0
+  }
   if (command.kind === 'version') {
     out(`${version}\n`)
     return 0
   }
   if (command.kind === 'usage') {
-    process.stderr.write(`kettu: ${command.message}. Run kettu --help for usage.\n`)
+    const help = argv[0] === 'agent' ? 'kettu agent --help' : 'kettu --help'
+    process.stderr.write(`kettu: ${command.message}. Run ${help} for usage.\n`)
     return 2
   }
   if (command.kind === 'mcp') return mcpBridge(command.args)
-  if (!SUPPORTED.includes(process.platform)) {
+  if ((command.kind !== 'agent' || command.daemon) && !SUPPORTED.includes(process.platform)) {
     process.stderr.write('kettu: the daemon runs on macOS and Linux\n')
     return 1
   }
   try {
+    if (command.kind === 'agent') {
+      return await runAgentCommand(
+        command,
+        { cwd: process.cwd(), env: process.env, home: os.homedir(), platform: process.platform },
+        out,
+      )
+    }
     return await run(command)
   } catch (error) {
     const known =
       error instanceof Failure ||
       error instanceof AlreadyRunning ||
       error instanceof ServiceError ||
-      error instanceof UpdateError
+      error instanceof UpdateError ||
+      command.kind === 'agent'
     process.stderr.write(
-      `kettu: ${known ? (error as Error).message : ((error as Error)?.stack ?? String(error))}\n`,
+      `kettu: ${(known ? (error as Error)?.message : (error as Error)?.stack) ?? String(error)}\n`,
     )
     return error instanceof Failure ? error.code : 1
   }

@@ -24,11 +24,14 @@ import type { DirectAddress } from '@shared/remote/protocol'
 import { isRelayHostId } from '@shared/remote/relay'
 import type { ReportExtra, ReportRangeName } from '@shared/report'
 import { checkCustomProxyUrl, type ProxySettings } from '@shared/settings'
+import { parseAgentCommand, type AgentCommand } from './agent-args'
 import { ADDRESS_PROBLEM, PORT_PROBLEM } from './control'
 import { LOG_LEVELS } from './logs'
 
 export type Command =
   | { kind: 'help' }
+  | { kind: 'agent-help' }
+  | AgentCommand
   | { kind: 'version' }
   /** `debug`: this run opens the daemon's and its hosts' inspectors on 127.0.0.1. */
   | { kind: 'run'; debug: boolean }
@@ -179,6 +182,7 @@ Commands:
   logs                         Show the logs, filtered by the options below
   verbose on                   Turn on detailed records for 24 hours; they hold prompts and code
   verbose off                  Turn detailed records off
+  agent <command>              Manage agent sessions (see kettu agent --help)
   ssh-setup [<request>]        Run by Kettu's desktop app when it adds this computer over SSH
   mcp connect <server>         Connect an MCP client that speaks stdio to a server Kettu runs
                                (pass "kettu" to connect to Kettu's own built-in MCP server)
@@ -337,6 +341,7 @@ const quote = (value: string): string => `'${value}'`
 type Given = Map<OptionName, { raw: string; value: string | undefined }>
 
 export function parseCommand(argv: readonly string[]): Command {
+  if (argv[0] === 'agent') return parseAgentCommand(argv.slice(1))
   // 仅 `kettu mcp connect ...` 原样透传给轻量原生桥接二进制，其余 `kettu mcp ...` 子命令交由守护进程管理。
   if (argv[0] === 'mcp' && argv[1] === 'connect') return { kind: 'mcp', args: [...argv] }
   const { tokens } = parseArgs({
@@ -368,7 +373,11 @@ export function parseCommand(argv: readonly string[]): Command {
       given.set(name, { raw: token.rawName, value: token.value })
     }
   }
-  if (given.has('help')) return words[0] === 'proxy' ? { kind: 'proxy-help' } : { kind: 'help' }
+  if (given.has('help')) {
+    if (words[0] === 'proxy') return { kind: 'proxy-help' }
+    if (words[0] === 'agent') return { kind: 'agent-help' }
+    return { kind: 'help' }
+  }
   if (given.has('version')) return { kind: 'version' }
 
   const yesOption = given.get('yes')
